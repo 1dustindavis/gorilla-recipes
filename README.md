@@ -1,10 +1,15 @@
 # Gorilla Recipes
 
-Stage Windows software for [Gorilla](https://github.com/1dustindavis/gorilla)
-using [AutoPkg](https://github.com/autopkg/autopkg) download recipes.
+These [AutoPkg](https://github.com/autopkg/autopkg) recipes and processors
+prepare Windows software for [Gorilla](https://github.com/1dustindavis/gorilla).
+
+**You don't need to run AutoPkg on Windows.** You can use any platform
+AutoPkg supports, including your existing Mac. Windows is where Gorilla
+installs the software. This repository doesn't add Windows support to AutoPkg.
+Individual recipes may depend on platform-specific tools or paths listed below.
+
 `GorillaImport` adds an installer and one package-info record per catalog.
-Run
-`MakeCatalogs.gorilla` after importing to rebuild the catalogs.
+Run `MakeCatalogs.gorilla` after importing to rebuild the catalogs.
 
 Both recipes verify the installer with [osslsigncode](https://github.com/mtrojnar/osslsigncode)
 and check the vendor's signing certificate. New versions signed with the
@@ -12,7 +17,7 @@ same certificate can be imported without approving a new hash each time.
 
 ## Setup
 
-Use AutoPkg 3.0 on macOS and a private, local staging copy of a Gorilla
+The examples use AutoPkg 3.0 and a Unix shell. Use a private, local staging copy of a Gorilla
 repository managed with `packages-info/`. Use one writer at a time, including
 builds and cleanup. The importer checks for Gorilla's lock and interrupted
 operations but cannot coordinate concurrent writers. Use a filesystem that
@@ -67,7 +72,34 @@ autopkg run -v Firefox-Win64.gorilla -k "GORILLA_REPO=$repo" -k FAIL_RECIPES_WIT
   autopkg run -v MakeCatalogs.gorilla -k "GORILLA_REPO=$repo" -k FAIL_RECIPES_WITHOUT_TRUST_INFO=yes
 ```
 
-The separate build runs only if all imports succeed. You can also run
+## Using a runlist
+
+Once you've created all three overrides and set the same `GORILLA_REPO`
+in each, save your import recipes in a plain text file named `gorilla.txt`.
+
+```text
+Firefox-Win64.gorilla
+ChromeEnterprise-Win64.gorilla
+```
+
+To require trust information and build only when every import succeeds, run
+
+```sh
+autopkg run --recipe-list gorilla.txt -k FAIL_RECIPES_WITHOUT_TRUST_INFO=yes &&
+  autopkg run MakeCatalogs.gorilla -k FAIL_RECIPES_WITHOUT_TRUST_INFO=yes
+```
+
+AutoPkg continues through the list even if a recipe fails trust verification
+or an import fails. If you want to rebuild with the successful imports anyway,
+add `MakeCatalogs.gorilla` as the last line of `gorilla.txt` and run
+
+```sh
+autopkg run --recipe-list gorilla.txt -k FAIL_RECIPES_WITHOUT_TRUST_INFO=yes
+```
+
+## Building catalogs
+
+You can also run
 `MakeCatalogs.gorilla` by itself after editing package-info. It calls
 `gorilla-admin admin build --repo` with the configured path and refuses an
 empty source tree. Every explicit build regenerates the catalogs.
