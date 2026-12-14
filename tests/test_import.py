@@ -11,6 +11,7 @@ from unittest.mock import patch
 import yaml
 from autopkglib import ProcessorError
 
+from SharedProcessors import GorillaImport as importer
 from SharedProcessors.AuthenticodeVerify import AuthenticodeVerify
 from SharedProcessors.GorillaBuild import GorillaBuild
 from SharedProcessors.GorillaImport import GorillaImport
@@ -90,6 +91,70 @@ class ImportTests(unittest.TestCase):
         with self.assertRaises(ProcessorError):
             self.stage()
         self.assertEqual(script.read_text(), "local edits")
+
+    def test_repeat_checks_referenced_uninstaller(self):
+        self.stage()
+        script = next(self.root.rglob("*.ps1"))
+        script.write_bytes(b"changed")
+        with self.assertRaisesRegex(ProcessorError, "uninstaller"):
+            self.stage()
+        self.assertEqual(script.read_bytes(), b"changed")
+        script.unlink()
+        with self.assertRaisesRegex(ProcessorError, "uninstaller"):
+            self.stage()
+        self.assertFalse(script.exists())
+
+    def test_bad_overrides_leave_no_assets_or_records(self):
+        info = self.env["GORILLA_PKGINFO"]
+        for override in (
+            {"dependencies": "Runtime"},
+            {"blocking_apps": [42]},
+            {"description": ["invalid"]},
+            {"check": {"registry": {"name": ["Firefox"]}}},
+            {"check": {"file": [{"path": "app.exe", "version": "latest"}]}},
+            {"uninstaller": {"type": "exe", "arguments": "/S"}},
+        ):
+            with self.subTest(override=override), patch.dict(info, override):
+                with self.assertRaises(ProcessorError):
+                    self.stage()
+                self.assertFalse((self.root / "packages").exists())
+                self.assertFalse(list(self.info.iterdir()))
+        info["dependencies"] = ["Runtime"]
+        self.assertTrue(self.stage())
+
+    @unittest.skipUnless(os.getenv("GORILLA_ADMIN"), "Requires Gorilla admin")
+    def test_build_cannot_publish_partial_import(self):
+        self.env["GORILLA_ADMIN"] = os.environ["GORILLA_ADMIN"]
+        self.env["GORILLA_CATALOGS"] = ["alpha", "qa"]
+        publish = importer.publish
+
+        def during_import(path, **kwargs):
+            publish(path, **kwargs)
+            if path.suffix == ".yaml" and "alpha" in path.parts:
+                with self.assertRaisesRegex(ProcessorError, "lock"):
+                    GorillaBuild(self.env).main()
+                self.assertFalse((self.root / "catalogs").exists())
+
+        with patch.object(importer, "publish", during_import):
+            self.stage()
+        GorillaBuild(self.env).main()
+        for catalog in ("alpha", "qa"):
+            self.assertTrue((self.root / "catalogs" / f"{catalog}.yaml").is_file())
+
+    def test_interrupted_and_failed_import(self):
+        lock = self.root / ".gorilla-admin.lock"
+        for name in (".gorilla-cleanup-old", ".catalogs-build-old"):
+            marker = self.root / name
+            marker.mkdir()
+            with self.assertRaisesRegex(ProcessorError, "interrupted"):
+                self.stage()
+            self.assertFalse(lock.exists())
+            marker.rmdir()
+        with patch.object(importer, "publish", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(ProcessorError, "disk full"):
+                self.stage()
+        self.assertFalse(lock.exists())
+        self.assertTrue(self.stage())
 
     def test_empty_build(self):
         with self.assertRaisesRegex(ProcessorError, "without package-info"):

@@ -86,6 +86,17 @@ def publish(path, record=None, source=None, script=None):
         os.link(temp.name, path)
 
 
+def string_list(values, field):
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+        raise ProcessorError(f"{field} must be a list of strings")
+
+
+def verify_uninstaller(root, remover):
+    asset = repository_path(root, remover["location"])
+    if not asset.is_file() or digest(asset) != remover["hash"]:
+        raise ProcessorError(f"Missing or damaged uninstaller: {asset}")
+
+
 def package_info(info, version, sha256):
     info = deepcopy(info)
     name = info["item_name"]
@@ -95,27 +106,48 @@ def package_info(info, version, sha256):
         raise ProcessorError(
             "Specify installer.type (msi or exe) and optional arguments"
         )
-    arguments = installer.get("arguments", [])
-    if not isinstance(arguments, list) or not all(
-        isinstance(arg, str) for arg in arguments
+    string_list(installer.get("arguments", []), "installer.arguments")
+    for key in ("dependencies", "blocking_apps"):
+        string_list(info.get(key, []), key)
+    for key in (
+        "display_name",
+        "description",
+        "icon",
+        "preinstall_script",
+        "postinstall_script",
     ):
-        raise ProcessorError("Installer arguments must be a list of strings")
-    if not info.get("display_name") or {"catalog", "version"} & info.keys():
+        if key in info and not isinstance(info[key], str):
+            raise ProcessorError(f"{key} must be a string")
+    if not info["display_name"].strip() or {"catalog", "version"} & info.keys():
         raise ProcessorError(
             "Supply display_name and omit generated catalog and version"
         )
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", name):
         raise ProcessorError(f"Invalid item_name: {name}")
+    if "uninstaller" in info:
+        remover = info["uninstaller"]
+        if remover["type"] not in ("exe", "msi", "ps1"):
+            raise ProcessorError("Invalid uninstaller type")
+        string_list(remover.get("arguments", []), "uninstaller.arguments")
+        if "package_id" in remover and not isinstance(remover["package_id"], str):
+            raise ProcessorError("uninstaller.package_id must be a string")
     check = info["check"]
-    if set(check) == {"registry"} and check["registry"]["name"]:
-        check["registry"].setdefault("version", version)
-    elif set(check) == {"file"} and check["file"]:
-        for entry in check["file"]:
-            if not entry["path"]:
-                raise ProcessorError("Missing check.file path")
-            entry.setdefault("version", version)
+    if set(check) == {"registry"}:
+        entries, required = [check["registry"]], "name"
+    elif set(check) == {"file"} and isinstance(check["file"], list) and check["file"]:
+        entries, required = check["file"], "path"
     else:
         raise ProcessorError("Provide one registry or file check")
+    for entry in entries:
+        if (
+            not isinstance(entry, dict)
+            or not all(isinstance(v, str) for v in entry.values())
+            or not entry[required].strip()
+        ):
+            raise ProcessorError(
+                f"Expected a nonempty {required} and string check fields"
+            )
+        version_key(entry.setdefault("version", version))
     info["version"] = version
     location = f"packages/{name}/{name}-{version}.{kind}"
     installer.update(location=location, hash=sha256)
@@ -158,6 +190,16 @@ def pending_catalogs(root, info, catalogs):
             or digest(existing) != expected
         ):
             raise ProcessorError(f"Conflicting record or damaged installer: {path}")
+        remover = old.get("uninstaller")
+        if (
+            remover
+            and (remover.get("location") or remover.get("hash"))
+            and (
+                remover.get("location") != asset["location"]
+                or remover.get("hash") != expected
+            )
+        ):
+            verify_uninstaller(root, remover)
         found.add(catalog)
         shared_location = shared_location or asset["location"]
     return [catalog for catalog in catalogs if catalog not in found], shared_location
@@ -220,14 +262,23 @@ class GorillaImport(Processor):
             raise ProcessorError(
                 "Set GORILLA_REPO to an absolute path containing packages-info/"
             )
-        if any(
-            p.name == ".gorilla-admin.lock"
-            or p.name.startswith((".catalogs-build-", ".gorilla-cleanup-"))
-            for p in root.iterdir()
-        ):
-            raise ProcessorError(
-                "Check for active or interrupted Gorilla administration"
-            )
+        # Share Gorilla admin's atomic directory lock with builds and cleanup.
+        lock = root / ".gorilla-admin.lock"
+        try:
+            lock.mkdir(mode=0o700)
+        except FileExistsError as err:
+            raise ProcessorError(f"Repository busy or interrupted: {lock}") from err
+        try:
+            if any(
+                p.name.startswith((".catalogs-build-", ".gorilla-cleanup-"))
+                for p in root.iterdir()
+            ):
+                raise ProcessorError("Check for interrupted Gorilla administration")
+            self.import_package(root)
+        finally:
+            lock.rmdir()
+
+    def import_package(self, root):
         catalogs = self.env["GORILLA_CATALOGS"]
         if (
             not isinstance(catalogs, list)
@@ -289,14 +340,7 @@ class GorillaImport(Processor):
         elif installer["type"] == "msi" and info.get("uninstaller") == {"type": "msi"}:
             info["uninstaller"].update(location=installer["location"], hash=approved)
         elif "uninstaller" in info:
-            remover = info["uninstaller"]
-            asset = repository_path(root, remover["location"])
-            if (
-                remover["type"] not in ("exe", "msi", "ps1")
-                or not asset.is_file()
-                or digest(asset) != remover["hash"]
-            ):
-                raise ProcessorError(f"Invalid uninstaller: {asset}")
+            verify_uninstaller(root, info["uninstaller"])
         records = {}
         for catalog in pending:
             path = repository_path(

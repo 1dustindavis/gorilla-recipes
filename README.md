@@ -17,11 +17,13 @@ same certificate can be imported without approving a new hash each time.
 
 ## Setup
 
-The examples use AutoPkg 3.0 and a Unix shell. Use a private, local staging copy of a Gorilla
-repository managed with `packages-info/`. Use one writer at a time, including
-builds and cleanup. The importer checks for Gorilla's lock and interrupted
-operations but cannot coordinate concurrent writers. Use a filesystem that
-supports hard links. Staged files are private to the runner by default.
+The examples use AutoPkg 3.0 and a Unix shell. Use a private, local staging
+copy of a Gorilla repository managed with `packages-info/` on a filesystem
+that supports hard links. Staged files are private to the runner by default.
+
+Imports, builds and cleanup share Gorilla's repository lock. If another
+operation is running, wait for it to finish and retry. For an interrupted
+operation, follow the recovery instructions below before clearing a lock.
 
 Install `osslsigncode` (tested with 2.16) with a working CA bundle. On
 macOS you can use `brew install osslsigncode`. If AutoPkg has a limited
@@ -141,8 +143,9 @@ a new fingerprint from a failed check.
 - `GORILLA_PKGINFO` holds [Gorilla item metadata](https://github.com/1dustindavis/gorilla/blob/main/docs/catalogs.md).
   Customize the full dictionary in your override. Specify an item name, display
   name, MSI or EXE installer, and a file or registry check. Check versions
-  default to the application version. Use explicit values if installed versions differ.
-  Dependencies and descriptions pass through. An optional `icon` must reference
+  default to the application version. Use dotted numeric versions if installed versions differ.
+  Use a list of strings for `dependencies` and a string for `description`.
+  An optional `icon` must reference
   an existing PNG such as `icons/firefox.png`.
 - Use simple portable names with letters, digits, underscores and hyphens.
   The importer sets the catalog, version, installer location and SHA-256.
@@ -162,13 +165,14 @@ Existing records are matched by item, catalog and numeric version, including
 equivalent versions like `1.10` and `1.10.0`. Unchanged imports preserve local
 edits. Edit existing package-info deliberately and rebuild for metadata-only
 changes. Keep future defaults in the override. A different payload at the
-same version, a missing referenced installer or a downgrade requires review.
+same version or a downgrade requires review. Repeat imports check the recorded
+installer and uninstaller hashes and stop if either file is missing or changed.
 
 The importer publishes complete files individually, assets first. If interrupted,
 inspect the staging copy and rerun with the same inputs to reuse matching
 assets and finish missing records. Check the
 [admin recovery instructions](https://github.com/1dustindavis/gorilla/blob/main/docs/repo-admin-tools.md)
-if a Gorilla operation was interrupted. Repeat a failed build even when the
+if an import, build or cleanup was interrupted. Repeat a failed build even when the
 importer reports no changes.
 
 ## Tests
@@ -180,6 +184,9 @@ PYTHONPATH=/path/to/autopkg/Code GORILLA_ADMIN=/path/to/gorilla-admin \
   python3 -m unittest discover -s tests -v
 ```
 
-Tests use temporary repositories and fixture bytes. The released catalog
-build test skips when `GORILLA_ADMIN` is unset. Vendor downloads and Windows
-deployment checks are separate manual tests.
+Tests use temporary repositories and fixture bytes. Set `GORILLA_ADMIN` to
+include catalog builds and lock contention tests. On Linux, the suite also
+runs an offline AutoPkg runlist with isolated preferences, a fixture download
+recipe and a stand-in for `osslsigncode`. It checks overrides, repeat imports
+and rejection of an untrusted processor change. Live downloads, signature
+verification and Windows deployment remain separate manual checks.
