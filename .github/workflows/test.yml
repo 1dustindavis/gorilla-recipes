@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   test:
+    name: Test on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +35,10 @@ jobs:
           ref: c36e58f8d3d8ddb70b6c2d848d2ceca7f767ce5c # 3.0.0
           path: upstream
       - name: Install AutoPkg dependencies
-        run: python -m pip install -r upstream/requirements.txt
+        run: >-
+          python -m pip install -c upstream/requirements.txt appdirs certifi lxml pyyaml
+          "xattr; sys_platform != 'win32'"
+          "pyobjc-framework-Cocoa; sys_platform == 'darwin'"
       - name: Download and verify Gorilla
         shell: python
         run: |
