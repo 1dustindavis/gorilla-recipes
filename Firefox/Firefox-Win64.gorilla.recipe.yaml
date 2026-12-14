@@ -1,0 +1,22 @@
+Description: Stage the Firefox full installer for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.Firefox-Win64
+ParentRecipe: com.github.jgstew.download.Firefox-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  GORILLA_APPROVED_SHA256: ""
+  GORILLA_CATALOGS: [pilot]
+  GORILLA_PKGINFO:
+    item_name: FirefoxWin64
+    display_name: Mozilla Firefox
+    description: Firefox for 64-bit Windows
+    check:
+      file:
+        - path: 'C:\Program Files\Mozilla Firefox\firefox.exe'
+    installer:
+      type: exe
+      arguments: [/S]
+Process:
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      gorilla_version: "%version%"

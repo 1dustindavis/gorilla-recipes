@@ -1,0 +1,30 @@
+name: Import tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/checkout@v4
+        with:
+          repository: autopkg/autopkg
+          ref: c36e58f8d3d8ddb70b6c2d848d2ceca7f767ce5c # 3.0.0
+          path: upstream
+      - name: Install AutoPkg runtime dependencies and Gorilla admin
+        run: |
+          python -m pip install appdirs certifi lxml pyyaml xattr
+          curl -fsSL https://github.com/1dustindavis/gorilla/releases/download/v2.31.0/gorilla-admin-2.31.0-linux-amd64 -o gorilla-admin
+          echo "b15c74d181dce12e0fa0bc182615f4000b9f94534983c0666d64b7843cb35b2f  gorilla-admin" | sha256sum --check
+          chmod +x gorilla-admin
+      - name: Test imports and catalog generation
+        run: PYTHONPATH="$PWD/upstream/Code" GORILLA_ADMIN="$PWD/gorilla-admin" python -m unittest discover -s tests -v
