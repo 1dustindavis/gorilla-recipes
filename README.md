@@ -4,8 +4,8 @@ These [AutoPkg](https://github.com/autopkg/autopkg) recipes and processors
 prepare Windows software for [Gorilla](https://github.com/1dustindavis/gorilla).
 
 **You don't need to run AutoPkg on Windows.** You can use any platform
-AutoPkg supports, including your existing Mac. Windows is where Gorilla
-installs the software. This repository doesn't add Windows support to AutoPkg.
+AutoPkg supports, including macOS and Linux. Gorilla installs the
+software on Windows. This repository doesn't add Windows support to AutoPkg.
 Individual recipes may depend on platform-specific tools or paths listed below.
 
 `GorillaImport` adds an installer and one package-info record per catalog.
