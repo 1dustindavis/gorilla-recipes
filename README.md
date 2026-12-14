@@ -111,7 +111,7 @@ Review the preview before considering `--apply`. No assignment, cleanup or
 publication runs automatically.
 
 To offer Firefox in App Catalog, add `FirefoxWin64` to `optional_installs`
-in a test manifest and configure the test client to use the `pilot` catalog.
+in a test manifest and configure the test client to use the `alpha` catalog.
 Publish reviewed files with appropriate read permissions for your repository.
 For a new version, rerun the same commands.
 After upstream recipe updates, inspect the changes before updating trust info.
@@ -136,7 +136,7 @@ a new fingerprint from a failed check.
 
 ## Customize an override
 
-- `GORILLA_CATALOGS` is a list of catalog names, initially `[pilot]`.
+- `GORILLA_CATALOGS` is a list of catalog names, initially `[alpha]`.
   Additional catalogs share the installer. Removing a name does not delete records.
 - `GORILLA_PKGINFO` holds [Gorilla item metadata](https://github.com/1dustindavis/gorilla/blob/main/docs/catalogs.md).
   Customize the full dictionary in your override. Specify an item name, display

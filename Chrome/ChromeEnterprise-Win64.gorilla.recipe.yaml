@@ -5,7 +5,7 @@ MinimumVersion: "3.0"
 Input:
   GORILLA_REPO: ""
   OSSLSIGNCODE: osslsigncode
-  GORILLA_CATALOGS: [pilot]
+  GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
     item_name: GoogleChromeWin64
     display_name: Google Chrome Enterprise

@@ -130,8 +130,8 @@ class ImportTests(unittest.TestCase):
             ("GORILLA_APPROVED_SHA256", ""),
             ("GORILLA_APPROVED_SHA256", "0" * 64),
             ("gorilla_version", "latest"),
-            ("GORILLA_CATALOGS", ["pilot", "../bad"]),
-            ("GORILLA_CATALOGS", ["pilot", "Pilot"]),
+            ("GORILLA_CATALOGS", ["alpha", "../bad"]),
+            ("GORILLA_CATALOGS", ["alpha", "Alpha"]),
         ]:
             with self.subTest(key=key):
                 old = self.env[key]
@@ -177,7 +177,7 @@ class ImportTests(unittest.TestCase):
         (self.root / ".gorilla-admin.lock").mkdir()
         with self.assertRaisesRegex(ProcessorError, "lock"):
             GorillaBuild(self.env).main()
-        catalog = yaml.safe_load((self.root / "catalogs/pilot.yaml").read_bytes())
+        catalog = yaml.safe_load((self.root / "catalogs/alpha.yaml").read_bytes())
         self.assertEqual(catalog["FirefoxWin64"]["version"], "2.0")
         chrome = catalog["GoogleChromeWin64"]
         self.assertEqual(
