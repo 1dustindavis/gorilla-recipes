@@ -63,11 +63,14 @@ def repository_path(root, relative):
     return path
 
 
-def publish(path, record, source=None):
+def publish(path, record=None, source=None, script=None):
     """Link a complete temporary file into place without replacing an existing file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent) as temp:
-        if source:
+        if script:
+            temp.write(script)
+            temp.flush()
+        elif source:
             with source.open("rb") as stream:
                 shutil.copyfileobj(stream, temp)
             temp.flush()
@@ -171,6 +174,10 @@ class GorillaImport(Processor):
         },
         "GORILLA_CATALOGS": {"required": True, "description": "Target catalog names."},
         "GORILLA_PKGINFO": {"required": True, "description": "Gorilla item metadata."},
+        "gorilla_uninstall_script": {
+            "required": False,
+            "description": "PowerShell removal script from the recipe.",
+        },
         "GORILLA_APPROVED_SHA256": {
             "required": True,
             "description": "Independently approved SHA-256.",
@@ -261,7 +268,25 @@ class GorillaImport(Processor):
             icon = repository_path(root, info["icon"])
             if icon.suffix.lower() != ".png" or not icon.is_file():
                 raise ProcessorError(f"Missing PNG icon: {icon}")
-        if installer["type"] == "msi" and info.get("uninstaller") == {"type": "msi"}:
+        script = (
+            self.env.get("gorilla_uninstall_script")
+            if "uninstaller" not in info
+            else None
+        )
+        if script:
+            script = script.encode("utf-8")
+            location = f"packages/{name}/{name}-{version}-uninstall.ps1"
+            script_path = repository_path(root, location)
+            if script_path.exists() and (
+                not script_path.is_file() or script_path.read_bytes() != script
+            ):
+                raise ProcessorError(f"Uninstaller path occupied: {script_path}")
+            info["uninstaller"] = {
+                "type": "ps1",
+                "location": location,
+                "hash": hashlib.sha256(script).hexdigest(),
+            }
+        elif installer["type"] == "msi" and info.get("uninstaller") == {"type": "msi"}:
             info["uninstaller"].update(location=installer["location"], hash=approved)
         elif "uninstaller" in info:
             remover = info["uninstaller"]
@@ -285,6 +310,8 @@ class GorillaImport(Processor):
             publish(target, source=source, record=info)
         elif not target.is_file() or digest(target) != approved:
             raise ProcessorError(f"Installer path occupied: {target}")
+        if script and not script_path.exists():
+            publish(script_path, script=script)
         for path, record in records.items():
             publish(path, record=record)
         self.env["gorilla_repo_changed"] = True

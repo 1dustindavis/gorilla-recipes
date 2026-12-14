@@ -3,11 +3,12 @@
 Stage Windows software for [Gorilla](https://github.com/1dustindavis/gorilla)
 using [AutoPkg](https://github.com/autopkg/autopkg) download recipes.
 `GorillaImport` adds an installer and one package-info record per catalog.
-Use Gorilla's existing admin tools to build and review the catalogs.
+Run
+`MakeCatalogs.gorilla` after importing to rebuild the catalogs.
 
-These pilot recipes require an independently approved SHA-256 for each release.
-They do not check Authenticode themselves. Verify the Windows installation,
-detection and removal behavior in a lab before deployment.
+Both recipes verify the installer with [osslsigncode](https://github.com/mtrojnar/osslsigncode)
+and check the vendor's signing certificate. New versions signed with the
+same certificate can be imported without approving a new hash each time.
 
 ## Setup
 
@@ -16,6 +17,11 @@ repository managed with `packages-info/`. Use one writer at a time, including
 builds and cleanup. The importer checks for Gorilla's lock and interrupted
 operations but cannot coordinate concurrent writers. Use a filesystem that
 supports hard links. Staged files are private to the runner by default.
+
+Install `osslsigncode` (tested with 2.16) with a working CA bundle. On
+macOS you can use `brew install osslsigncode`. If AutoPkg has a limited
+PATH, set `OSSLSIGNCODE` and `GORILLA_ADMIN` in the relevant overrides to
+absolute executable paths.
 
 Install the [Gorilla admin binary](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.0)
 for your architecture, verify the published checksum and make it available as
@@ -34,43 +40,40 @@ Add the parent repo for each application you need.
 | Firefox-Win64.gorilla | [autopkg/jgstew-recipes](https://github.com/autopkg/jgstew-recipes) | The inherited BigFix steps require `bigfix-prefetch` and `generate-bes-from-template` in AutoPkg's Python environment. |
 | ChromeEnterprise-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | The parent version extractor invokes 7-Zip at `/opt/homebrew/bin/7z` on Apple silicon or `/usr/local/bin/7z` on Intel. Check the actual path before use. |
 
-## Import Firefox
+## Import and build
+
+For example, to set up Firefox and catalog generation:
 
 ```sh
 autopkg repo-add https://github.com/autopkg/jgstew-recipes
 autopkg audit Firefox-Win64.gorilla
+autopkg audit MakeCatalogs.gorilla
 ```
 
-Review the parent recipes and shared processors, then create a local override.
+Review the parent recipes and shared processors, then create local overrides.
 
 ```sh
 autopkg make-override Firefox-Win64.gorilla
-autopkg verify-trust-info Firefox-Win64.gorilla
+autopkg make-override MakeCatalogs.gorilla
 ```
 
-Set `GORILLA_REPO` in the generated override to the absolute staging path.
-For each vendor release, obtain the full installer from the trusted vendor
-and verify its signature and expected publisher independently. For example,
-on Windows check `signtool verify /pa /v FirefoxSetup.exe` and confirm the
-signer is Mozilla Corporation. Stop on failure or unexpected signer changes.
-Compute the approved digest of that verified file with
-`Get-FileHash -Algorithm SHA256 FirefoxSetup.exe`. Set
-`GORILLA_APPROVED_SHA256` in the override to that hex digest. Reusing a
-downloader's computed hash without checking authenticity defeats this step.
+Set `GORILLA_REPO` in both overrides to the same absolute staging path,
+or pass it at run time as shown below. For Chrome, add the Hansen repo,
+audit and make an override for `ChromeEnterprise-Win64.gorilla`, then add
+it alongside Firefox in the first command.
 
 ```sh
-autopkg run -v Firefox-Win64.gorilla -k FAIL_RECIPES_WITHOUT_TRUST_INFO=yes
+autopkg run -v Firefox-Win64.gorilla -k "GORILLA_REPO=$repo" -k FAIL_RECIPES_WITHOUT_TRUST_INFO=yes &&
+  autopkg run -v MakeCatalogs.gorilla -k "GORILLA_REPO=$repo" -k FAIL_RECIPES_WITHOUT_TRUST_INFO=yes
 ```
 
-After successful imports, build once and inspect the generated files.
-
-```sh
-gorilla-admin admin build --repo "$repo"
-gorilla-admin admin cleanup --repo "$repo"
-```
+The separate build runs only if all imports succeed. You can also run
+`MakeCatalogs.gorilla` by itself after editing package-info. It calls
+`gorilla-admin admin build --repo` with the configured path and refuses an
+empty source tree. Every explicit build regenerates the catalogs.
 
 Build replaces the entire `catalogs/` directory. Back up any hand-written
-catalogs and migrate them before using this workflow. Cleanup previews
+catalogs and migrate them before using this workflow. `gorilla-admin admin cleanup --repo "$repo"` previews
 abandoned items, including newly staged apps with no manifest references.
 Review the preview before considering `--apply`. No assignment, cleanup or
 publication runs automatically.
@@ -78,8 +81,26 @@ publication runs automatically.
 To offer Firefox in App Catalog, add `FirefoxWin64` to `optional_installs`
 in a test manifest and configure the test client to use the `pilot` catalog.
 Publish reviewed files with appropriate read permissions for your repository.
-For a new version, approve the new digest, rerun the override and rebuild.
+For a new version, rerun the same commands.
 After upstream recipe updates, inspect the changes before updating trust info.
+
+## Signing certificates
+
+`AuthenticodeVerify` verifies a private copy and compares the signer's
+certificate against the SHA-256 fingerprint in the reviewed recipe.
+`GorillaImport` checks the resulting file digest again before staging.
+The initial pins came from the verified Mozilla Corporation Firefox 162.0
+and Google LLC Chrome Enterprise 159.0.8154.59 installers. Verification
+uses the runner's osslsigncode trust configuration. Missing tools, an
+invalid signature or an unexpected certificate stop the import.
+
+When a vendor rotates certificates, independently verify the new publisher
+and signature before updating the recipe's `signer_sha256`. On a trusted
+Windows machine, inspect the installer with `signtool verify /pa /v`.
+For a verified signer, get the SHA-256 fingerprint in PowerShell with
+`(Get-AuthenticodeSignature $path).SignerCertificate.GetCertHashString('SHA256')`.
+Review the recipe change before refreshing override trust. Never auto-accept
+a new fingerprint from a failed check.
 
 ## Customize an override
 
@@ -96,11 +117,12 @@ After upstream recipe updates, inspect the changes before updating trust info.
   Pass `gorilla_version: "%version%"` in the processor step to use the
   upstream version. See the two recipes for examples.
 - Gorilla supplies silent MSI flags. Chrome opts into reusing its MSI for
-  removal. Firefox uses the full EXE's `/S` install flag. For removal,
-  supply your own tested repository script that runs the installed
-  [Firefox helper with /S](https://support.mozilla.org/en-US/kb/silently-install-uninstall-firefox-enterprise).
-  Set `uninstaller.type` to `ps1` and supply its repository-relative
-  `location` and approved `hash`. The default Firefox recipe is install-only.
+  removal. Firefox uses the full EXE's `/S` install flag. The recipe supplies
+  a short PowerShell script that runs the installed
+  [Firefox helper with /S](https://support.mozilla.org/en-US/kb/silently-install-uninstall-firefox-enterprise)
+  from the default 64-bit installation directory. The importer stages the
+  script and records its SHA-256. A site-provided `uninstaller` dictionary
+  takes precedence. Supply its type, existing repository path and hash.
 
 ## Repeated and interrupted imports
 

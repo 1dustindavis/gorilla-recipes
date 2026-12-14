@@ -6,10 +6,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 from autopkglib import ProcessorError
 
+from SharedProcessors.AuthenticodeVerify import AuthenticodeVerify
+from SharedProcessors.GorillaBuild import GorillaBuild
 from SharedProcessors.GorillaImport import GorillaImport
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +29,10 @@ class ImportTests(unittest.TestCase):
 
     def load_recipe(self, folder, extension):
         recipe = next((ROOT / folder).glob("*.recipe.yaml"))
-        self.env = yaml.safe_load(recipe.read_bytes())["Input"]
+        data = yaml.safe_load(recipe.read_bytes())
+        self.env = data["Input"]
+        self.env.update(data["Process"][-1]["Arguments"])
+        self.env.update(data["Process"][0]["Arguments"])
         self.source = self.root / f"download.{extension}"
         self.source.write_bytes(b"fixture")
         self.env.update(
@@ -39,6 +45,55 @@ class ImportTests(unittest.TestCase):
     def stage(self):
         GorillaImport(self.env).main()
         return self.env["gorilla_repo_changed"]
+
+    def test_verified_snapshot(self):
+        def verify(args, **kwargs):
+            self.assertIn("sha256:" + self.env["signer_sha256"], args)
+            self.source.write_bytes(b"changed")
+            self.assertEqual(Path(args[-1]).read_bytes(), b"fixture")
+
+        with patch("subprocess.run", side_effect=verify):
+            AuthenticodeVerify(self.env).main()
+        self.assertEqual(
+            self.env["verified_sha256"], self.env["GORILLA_APPROVED_SHA256"]
+        )
+        with self.assertRaises(ProcessorError):
+            self.stage()
+
+    def test_verifier_fails_closed(self):
+        for error in (
+            FileNotFoundError(),
+            subprocess.TimeoutExpired("verify", 120),
+            subprocess.CalledProcessError(
+                1, "verify", output="Bad signature", stderr=""
+            ),
+        ):
+            self.env["verified_sha256"] = "stale"
+            with patch("subprocess.run", side_effect=error), self.assertRaises(
+                ProcessorError
+            ):
+                AuthenticodeVerify(self.env).main()
+            self.assertNotIn("verified_sha256", self.env)
+
+    def test_firefox_removal(self):
+        self.stage()
+        record = yaml.safe_load(next(self.info.rglob("*.yaml")).read_bytes())
+        remover = record["uninstaller"]
+        script = self.root / remover["location"]
+        self.assertEqual(remover["type"], "ps1")
+        self.assertIn("helper.exe", script.read_text())
+        self.assertEqual(
+            hashlib.sha256(script.read_bytes()).hexdigest(), remover["hash"]
+        )
+        next(self.info.rglob("*.yaml")).unlink()
+        script.write_text("local edits")
+        with self.assertRaises(ProcessorError):
+            self.stage()
+        self.assertEqual(script.read_text(), "local edits")
+
+    def test_empty_build(self):
+        with self.assertRaisesRegex(ProcessorError, "without package-info"):
+            GorillaBuild(self.env).main()
 
     def test_repeat_and_add_catalog(self):
         self.assertTrue(self.stage())
@@ -117,10 +172,11 @@ class ImportTests(unittest.TestCase):
         self.stage()
         self.load_recipe("Chrome", "msi")
         self.stage()
-        subprocess.run(
-            [os.environ["GORILLA_ADMIN"], "admin", "build", "--repo", self.root],
-            check=True,
-        )
+        self.env["GORILLA_ADMIN"] = os.environ["GORILLA_ADMIN"]
+        GorillaBuild(self.env).main()
+        (self.root / ".gorilla-admin.lock").mkdir()
+        with self.assertRaisesRegex(ProcessorError, "lock"):
+            GorillaBuild(self.env).main()
         catalog = yaml.safe_load((self.root / "catalogs/pilot.yaml").read_bytes())
         self.assertEqual(catalog["FirefoxWin64"]["version"], "2.0")
         chrome = catalog["GoogleChromeWin64"]
