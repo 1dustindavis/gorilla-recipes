@@ -1,0 +1,28 @@
+Description: Stage Node.js LTS for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.NodeJS-Win64
+ParentRecipe: com.github.1dustindavis.download.NodeJS-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: NodeJSWin64
+    display_name: Node.js LTS
+    description: JavaScript runtime and npm
+    check:
+      file:
+        - path: 'C:\Program Files\nodejs\node.exe'
+    installer:
+      type: msi
+    uninstaller:
+      type: msi
+      upgrade_code: "{47C07A3A-42EF-4213-A85D-8F5A59077C28}"
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://nodejs.org/dist/v%version%/SHASUMS256.txt
+      re_pattern: '(?m)^(?P<asset_sha256>[0-9a-fA-F]{64})[ \t]+node-v%version%-x64\.msi\r?$'
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%asset_sha256%"
+      gorilla_version: "%version%"

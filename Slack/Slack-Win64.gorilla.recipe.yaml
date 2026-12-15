@@ -1,0 +1,27 @@
+Description: Stage Slack for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.Slack-Win64
+ParentRecipe: com.github.1dustindavis.download.Slack-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  OSSLSIGNCODE: osslsigncode
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: SlackWin64
+    display_name: Slack
+    description: Team messaging and collaboration
+    check:
+      appx:
+        name: com.tinyspeck.slackdesktop
+    installer:
+      type: msix
+    uninstaller:
+      type: msix
+Process:
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/AuthenticodeVerify
+    Arguments:
+      signer_sha256: "559678E622C601C7A978408B1B2D67CE0753464E4D922537B52FC3F2CDCC02D3"
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%verified_sha256%"
+      gorilla_version: "%version%.0"

@@ -1,0 +1,15 @@
+Description: Download Node.js LTS for 64-bit Windows.
+Identifier: com.github.1dustindavis.download.NodeJS-Win64
+MinimumVersion: "3.0"
+Input:
+  NAME: NodeJS
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://nodejs.org/dist/index.json
+      re_pattern: '"version"\s*:\s*"v(?P<version>\d+\.\d+\.\d+)"[^}]*"win-x64-msi"[^}]*"lts"\s*:\s*"[A-Za-z]+"'
+  - Processor: URLDownloader
+    Arguments:
+      url: https://nodejs.org/dist/v%version%/node-v%version%-x64.msi
+      filename: "%NAME%-%version%-x64.msi"
+  - Processor: EndOfCheckPhase

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -75,6 +76,88 @@ class ImportTests(unittest.TestCase):
         ):
             with self.assertRaises(ProcessorError):
                 search.re_search(json.dumps(invalid))
+
+    def test_release_selection(self):
+        def search(folder, text):
+            recipe = next((ROOT / folder).glob("*.download.recipe.yaml"))
+            args = yaml.safe_load(recipe.read_bytes())["Process"][0]["Arguments"]
+            return URLTextSearcher(args).re_search(text)[1]["version"]
+
+        releases = [
+            {"version": "v27.0.0", "files": ["win-x64-msi"], "lts": False},
+            {"version": "v26.16.0", "files": ["win-arm64-msi"], "lts": "Lithium"},
+            {"version": "v26.15.0", "files": ["win-x64-msi"], "lts": "Lithium"},
+        ]
+        self.assertEqual(search("NodeJS", json.dumps(releases)), "26.15.0")
+        with self.assertRaises(ProcessorError):
+            search("NodeJS", json.dumps(releases[:2]))
+
+        feed = "https://downloads.slack-edge.com/desktop-releases/windows/"
+        self.assertEqual(
+            search("Slack", feed + "x64/4.53.304/SlackSetup.exe"), "4.53.304"
+        )
+        with self.assertRaises(ProcessorError):
+            search("Slack", feed + "arm64/4.53.304/Slack.msix")
+
+        parent = next((ROOT / "PowerShell").glob("*.download.recipe.yaml"))
+        pattern = yaml.safe_load(parent.read_bytes())["Process"][0]["Arguments"][
+            "asset_regex"
+        ]
+        self.assertRegex("PowerShell-7.6.11-win-x64.msi", pattern)
+        self.assertNotRegex("PowerShell-7.6.11-win-arm64.msi", pattern)
+        self.assertNotRegex("PowerShell-7.7.0-win-x64.msi", pattern)
+
+    def test_numeric_versions(self):
+        for folder, source, expected in (
+            ("Git", "Git-2.56.1.2-64-bit.exe", "2.56.1.2"),
+            ("Git", "Git-2.56.1-64-bit.exe", "2.56.1"),
+            (
+                "Zoom",
+                "https://cdn.zoom.us/prod/7.2.5.51704/x64/ZoomInstallerFull.msi",
+                "7.2.51704",
+            ),
+        ):
+            steps = yaml.safe_load(
+                next((ROOT / folder).glob("*.gorilla.recipe.yaml")).read_bytes()
+            )["Process"]
+            args = next(
+                s["Arguments"]
+                for s in steps
+                if s["Processor"].endswith("/TextSearcher")
+            )
+            fields = re.search(args["re_pattern"], source).groupdict()
+            version = steps[-1]["Arguments"]["gorilla_version"]
+            for key, value in fields.items():
+                version = version.replace(f"%{key}%", value)
+            self.assertEqual(version, expected)
+
+    def test_msix(self):
+        self.load_recipe("Slack", "msix")
+        with patch("subprocess.run") as verify:
+            AuthenticodeVerify(self.env).main()
+        self.assertTrue(verify.call_args.args[0][-1].endswith(".msix"))
+        self.assertEqual(
+            self.env["verified_sha256"], self.env["GORILLA_APPROVED_SHA256"]
+        )
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        record = yaml.safe_load(next(self.info.rglob("*.yaml")).read_bytes())
+        self.assertEqual(record["uninstaller"], {"type": "msix"})
+        self.assertFalse(list(self.root.rglob("*.ps1")))
+
+    def test_invalid_msix(self):
+        for change in (
+            {"check": {"registry": {"name": "Slack"}}},
+            {"check": {"appx": {"name": "Slack*"}}},
+            {"installer": {"type": "msix", "arguments": ["-Force"]}},
+            {"uninstaller": {"type": "msix", "location": "app.msix"}},
+        ):
+            with self.subTest(change=change):
+                self.load_recipe("Slack", "msix")
+                self.env["GORILLA_PKGINFO"].update(change)
+                with self.assertRaises(ProcessorError):
+                    self.stage()
+        self.assertFalse(list(self.info.rglob("*.yaml")))
 
     def test_msi_product_code_override(self):
         self.load_recipe("Chrome", "msi")
@@ -299,6 +382,12 @@ class ImportTests(unittest.TestCase):
             ("7-Zip", "msi"),
             ("VLC", "exe"),
             ("VisualStudioCode", "exe"),
+            ("Git", "exe"),
+            ("NotepadPlusPlus", "exe"),
+            ("NodeJS", "msi"),
+            ("Zoom", "msi"),
+            ("PowerShell", "msi"),
+            ("Slack", "msix"),
         ):
             self.load_recipe(folder, extension)
             self.assertTrue(self.stage())
@@ -321,13 +410,26 @@ class ImportTests(unittest.TestCase):
         for name, code in (
             ("GoogleChromeWin64", "{C1DFDF69-5945-32F2-A35E-EE94C99C7CF4}"),
             ("7ZipWin64", "{23170F69-40C1-2702-0000-000004000000}"),
+            ("NodeJSWin64", "{47C07A3A-42EF-4213-A85D-8F5A59077C28}"),
+            ("PowerShellWin64", "{31AB5147-9A97-4452-8443-D9709F0516E1}"),
+            ("ZoomWin64", "{C819B794-A45C-4F27-9860-0C86492A52CC}"),
         ):
             remover = catalog[name]["uninstaller"]
             self.assertEqual(remover["type"], "msi")
             self.assertEqual(remover["upgrade_code"], code)
             self.assertFalse(remover.get("location"))
             self.assertFalse(remover.get("hash"))
-        for name in ("FirefoxWin64", "VLCWin64", "VSCodeWin64"):
+        slack = catalog["SlackWin64"]
+        self.assertEqual(slack["check"]["appx"]["name"], "com.tinyspeck.slackdesktop")
+        self.assertEqual(slack["check"]["appx"]["version"], "1.10")
+        self.assertEqual(slack["uninstaller"]["type"], "msix")
+        for name in (
+            "FirefoxWin64",
+            "VLCWin64",
+            "VSCodeWin64",
+            "GitWin64",
+            "NotepadPlusPlusWin64",
+        ):
             remover = catalog[name]["uninstaller"]
             self.assertEqual(remover["type"], "ps1")
             script = self.root / remover["location"]

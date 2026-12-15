@@ -1,0 +1,14 @@
+Description: Download PowerShell 7 LTS for 64-bit Windows.
+Identifier: com.github.1dustindavis.download.PowerShell-Win64
+MinimumVersion: "3.0"
+Input:
+  NAME: PowerShell
+Process:
+  - Processor: GitHubReleasesInfoProvider
+    Arguments:
+      github_repo: PowerShell/PowerShell
+      asset_regex: '^PowerShell-7\.6\.\d+-win-x64\.msi$'
+  - Processor: URLDownloader
+    Arguments:
+      filename: "%NAME%-%version%-x64.msi"
+  - Processor: EndOfCheckPhase

@@ -114,9 +114,9 @@ def package_info(info, version, sha256):
     name = info["item_name"]
     installer = info["installer"]
     kind = installer["type"]
-    if kind not in ("msi", "exe") or set(installer) - {"type", "arguments"}:
+    if kind not in ("msi", "msix", "exe") or set(installer) - {"type", "arguments"}:
         raise ProcessorError(
-            "Specify installer.type (msi or exe) and optional arguments"
+            "Specify installer.type (msi, msix or exe) and optional arguments"
         )
     string_list(installer.get("arguments", []), "installer.arguments")
     for key in ("dependencies", "blocking_apps"):
@@ -136,7 +136,12 @@ def package_info(info, version, sha256):
         )
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", name):
         raise ProcessorError(f"Invalid item_name: {name}")
-    if "uninstaller" in info:
+    if kind == "msix":
+        if installer.get("arguments") or info.get("uninstaller", {"type": "msix"}) != {
+            "type": "msix"
+        }:
+            raise ProcessorError("MSIX uses native removal and no installer arguments")
+    elif "uninstaller" in info:
         remover = info["uninstaller"]
         if remover["type"] not in ("exe", "msi", "ps1"):
             raise ProcessorError("Invalid uninstaller type")
@@ -144,7 +149,13 @@ def package_info(info, version, sha256):
         if "package_id" in remover and not isinstance(remover["package_id"], str):
             raise ProcessorError("uninstaller.package_id must be a string")
     check = info["check"]
-    if set(check) == {"registry"}:
+    if kind == "msix":
+        if set(check) != {"appx"} or not re.fullmatch(
+            r"[A-Za-z0-9.-]{3,50}", check["appx"]["name"]
+        ):
+            raise ProcessorError("Provide an MSIX package identity in check.appx.name")
+        entries, required = [check["appx"]], "name"
+    elif set(check) == {"registry"}:
         entries, required = [check["registry"]], "name"
     elif set(check) == {"file"} and isinstance(check["file"], list) and check["file"]:
         entries, required = check["file"], "path"
@@ -236,7 +247,7 @@ class GorillaImport(Processor):
             "required": True,
             "description": "Independently approved SHA-256.",
         },
-        "pathname": {"required": True, "description": "Downloaded MSI or EXE."},
+        "pathname": {"required": True, "description": "Downloaded MSI, MSIX or EXE."},
         "gorilla_version": {
             "required": True,
             "description": "Dotted numeric application version.",
@@ -336,7 +347,10 @@ class GorillaImport(Processor):
             if "uninstaller" not in info
             else None
         )
-        if script:
+        if installer["type"] == "msix":
+            if script:
+                raise ProcessorError("MSIX uses native removal")
+        elif script:
             script = script.encode("utf-8")
             location = f"packages/{name}/{name}-{version}-uninstall.ps1"
             script_path = repository_path(root, location)
