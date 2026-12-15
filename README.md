@@ -24,11 +24,11 @@ Imports, builds and cleanup share Gorilla's repository lock. If another
 operation is running, wait for it to finish and retry. For an interrupted
 operation, follow the recovery instructions below before clearing a lock.
 
-For Firefox, Chrome and VLC, install [osslsigncode](https://github.com/mtrojnar/osslsigncode)
+For Firefox, Chrome, VLC, Zoom and Slack, install [osslsigncode](https://github.com/mtrojnar/osslsigncode)
 (tested with 2.16) with a working CA bundle. On macOS you can use
 `brew install osslsigncode`.
 
-**Chrome and 7-Zip uninstallation requires Gorilla 2.31.3 or newer**
+**MSI removal by upgrade code requires Gorilla 2.31.3 or newer**
 on both the catalog builder and Windows clients. Older builders drop MSI codes.
 
 Download [Gorilla](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.3)
@@ -46,15 +46,21 @@ mkdir -p "$repo/packages-info" "$repo/packages" "$repo/manifests"
 autopkg repo-add https://github.com/1dustindavis/gorilla-recipes
 ```
 
-Add the parent repo for each application you need.
+Add the listed recipe repos for the apps you need.
 
-| Recipe | Parent repo | Additional requirements |
+| Recipe | Recipe repos | Additional requirements |
 | --- | --- | --- |
 | Firefox-Win64.gorilla | [autopkg/jgstew-recipes](https://github.com/autopkg/jgstew-recipes) | The inherited BigFix steps require `bigfix-prefetch` and `generate-bes-from-template` in AutoPkg's Python environment. |
 | ChromeEnterprise-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | Install 7-Zip. To use a custom path, set `sevenzip_path` in your override (for example, `/usr/bin/7zz`). |
 | 7-Zip-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | Access to the GitHub release asset API for the MSI checksum. |
 | VLC-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | `osslsigncode` for the VideoLAN signature. |
 | VSCode-Win64.gorilla | Included here | Uses the stable system installer for all users. |
+| Zoom-Win64.gorilla | Included here | Resolves the x64 MSI URL first and caches each Zoom release separately. |
+| NotepadPlusPlus-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | Notepad++ x64 installer from GitHub. |
+| Git-Win64.gorilla | [autopkg/jgstew-recipes](https://github.com/autopkg/jgstew-recipes) | Git for Windows. The parent downloader uses Python's `certifi` CA bundle. |
+| NodeJS-Win64.gorilla | Included here | Latest Node.js LTS x64 MSI. Follows new LTS majors. |
+| PowerShell-Win64.gorilla | Included here | Tracks the PowerShell 7.6 LTS x64 MSI line. |
+| Slack-Win64.gorilla | Included here | Provisions the x64 MSIX. Detection checks the provisioned package. |
 
 ## Import and build
 
@@ -95,6 +101,12 @@ ChromeEnterprise-Win64.gorilla
 7-Zip-Win64.gorilla
 VLC-Win64.gorilla
 VSCode-Win64.gorilla
+Zoom-Win64.gorilla
+NotepadPlusPlus-Win64.gorilla
+Git-Win64.gorilla
+NodeJS-Win64.gorilla
+PowerShell-Win64.gorilla
+Slack-Win64.gorilla
 ```
 
 To require trust information and build only when every import succeeds, run
@@ -133,11 +145,10 @@ After upstream recipe updates, inspect the changes before updating trust info.
 
 ## Installer verification
 
-7-Zip and VS Code use published checksums. The 7-Zip MSI is unsigned, so the
-recipe looks up the exact asset selected by the parent in the
-[ip7z/7zip releases](https://github.com/ip7z/7zip/releases). The included
-`VSCode-Win64.download` recipe gets the system installer URL, version and
-SHA-256 from [Microsoft's update feed](https://update.code.visualstudio.com/api/update/win32-x64/stable/latest).
+7-Zip, Git, Notepad++ and PowerShell check the SHA-256 of the selected
+GitHub release asset. Node.js checks the x64 MSI against the release's
+`SHASUMS256.txt`. VS Code uses the SHA-256 from
+[Microsoft's update feed](https://update.code.visualstudio.com/api/update/win32-x64/stable/latest).
 These imports trust the release metadata served over HTTPS. They stop if the
 digest is missing or mismatched and don't verify a publisher certificate.
 
@@ -146,10 +157,9 @@ digest is missing or mismatched and don't verify a publisher certificate.
 `AuthenticodeVerify` verifies a private copy and compares the signer's
 certificate against the SHA-256 fingerprint in the reviewed recipe.
 `GorillaImport` checks the resulting file digest again before staging.
-The initial pins came from the verified Firefox 162.0 (Mozilla Corporation),
-Chrome Enterprise 159.0.8154.59 (Google LLC) and VLC 3.0.24 (VideoLAN) installers. Verification
-uses the runner's osslsigncode trust configuration. Missing tools, an
-invalid signature or an unexpected certificate stop the import.
+The recipes pin Mozilla, Google, VideoLAN, Zoom and Slack signing certificates.
+Verification uses the runner's osslsigncode trust configuration. Missing tools,
+an invalid signature or an unexpected certificate stop the import.
 
 When a vendor rotates certificates, independently verify the new publisher
 and signature before updating the recipe's `signer_sha256`. On a trusted
@@ -165,8 +175,11 @@ a new fingerprint from a failed check.
   Additional catalogs share the installer. Removing a name does not delete records.
 - `GORILLA_PKGINFO` holds [Gorilla item metadata](https://github.com/1dustindavis/gorilla/blob/main/docs/catalogs.md).
   Customize the full dictionary in your override. Specify an item name, display
-  name, MSI or EXE installer, and a file or registry check. Check versions
-  default to the application version. Use dotted numeric versions if installed versions differ.
+  name, MSI or EXE installer, and a file or registry check. For MSIX, use
+  `check.appx.name` with the manifest identity and `uninstaller: {type: msix}`.
+  Set `msix_architecture` in the import step. The manifest name, architecture
+  and version must match before import.
+  Check versions default to the application version. Use dotted numeric versions if installed versions differ.
   Use a list of strings for `dependencies` and a string for `description`.
   An optional `icon` must reference
   an existing PNG such as `icons/firefox.png`.
@@ -174,16 +187,18 @@ a new fingerprint from a failed check.
   The importer sets the catalog, version, installer location and SHA-256.
   Pass `gorilla_version: "%version%"` in the processor step to use the
   upstream version. See the application recipes for examples.
-- Chrome and 7-Zip use MSI upgrade codes to remove older versions too.
+- Chrome, 7-Zip, Zoom, Node.js and PowerShell use MSI upgrade codes.
   Gorilla requires exactly one matching machine-wide installation. Chrome's
   code covers x86, x64 and ARM64. To target a specific MSI, replace
   `upgrade_code` with its `product_code` in `GORILLA_PKGINFO.uninstaller`.
+- Slack uses Gorilla's native MSIX provisioning and removal. It leaves
+  legacy Slack EXE installations alone.
 - VS Code uses `/NOCLOSEAPPLICATIONS` during setup. If files are in use,
   close VS Code and retry the upgrade.
 - Firefox uses the full EXE's `/S` install flag. The recipe supplies
   a short PowerShell script that runs the installed
   [Firefox helper with /S](https://support.mozilla.org/en-US/kb/silently-install-uninstall-firefox-enterprise)
-  from the default 64-bit installation directory. VLC and VS Code also use
+  from the default 64-bit installation directory. VLC, VS Code, Git and Notepad++ also use
   scripts to run their installed uninstallers in the default Program Files
   directories. The importer stages each script and records its SHA-256.
   A site-provided `uninstaller` takes precedence over the script. For a

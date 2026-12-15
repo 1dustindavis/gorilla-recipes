@@ -17,7 +17,7 @@ class AuthenticodeVerify(Processor):
 
     description = __doc__
     input_variables = {
-        "pathname": {"required": True, "description": "Downloaded MSI or EXE."},
+        "pathname": {"required": True, "description": "Downloaded MSI, MSIX or EXE."},
         "signer_sha256": {
             "required": True,
             "description": "SHA-256 of the expected signing certificate.",
@@ -41,9 +41,9 @@ class AuthenticodeVerify(Processor):
         if (
             source.is_symlink()
             or not source.is_file()
-            or source.suffix.lower() not in (".exe", ".msi")
+            or source.suffix.lower() not in (".exe", ".msi", ".msix")
         ):
-            raise ProcessorError("Expected a regular MSI or EXE file")
+            raise ProcessorError("Expected a regular MSI, MSIX or EXE file")
         try:
             # Hash the same bytes the verifier saw, even if the cache changes.
             with tempfile.TemporaryDirectory() as folder:

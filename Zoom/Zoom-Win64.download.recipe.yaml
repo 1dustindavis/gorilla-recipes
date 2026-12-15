@@ -1,0 +1,18 @@
+Description: Download the Zoom Workplace MSI for 64-bit Windows.
+Identifier: com.github.1dustindavis.download.Zoom-Win64
+MinimumVersion: "3.0"
+Input:
+  NAME: Zoom
+Process:
+  # Resolve the release before downloading so same-size updates get a new cache path.
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://zoom.us/client/latest/ZoomInstallerFull.msi?archType=x64
+      curl_opts: [--head]
+      re_pattern: '(?im)^location:[ \t]*(?P<zoom_url>https://cdn\.zoom\.us/prod/(?P<version>(?P<zoom_series>\d+\.\d+)\.\d+\.(?P<zoom_build>\d+))/x64/ZoomInstallerFull\.msi)\r?$'
+  - Processor: URLDownloader
+    Arguments:
+      url: "%zoom_url%"
+      curl_opts: []
+      filename: "%NAME%-%version%-x64.msi"
+  - Processor: EndOfCheckPhase

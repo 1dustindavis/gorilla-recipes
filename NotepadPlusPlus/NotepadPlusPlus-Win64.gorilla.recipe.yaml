@@ -1,0 +1,33 @@
+Description: Stage Notepad++ for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.NotepadPlusPlus-Win64
+ParentRecipe: com.github.hansen-m.download.NotepadPlusPlus-Win
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: NotepadPlusPlusWin64
+    display_name: Notepad++
+    description: Edit text and source code
+    check:
+      file:
+        - path: 'C:\Program Files\Notepad++\notepad++.exe'
+    installer:
+      type: exe
+      arguments: [/S]
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: "%asset_url%"
+      request_headers:
+        Accept: application/vnd.github+json
+      re_pattern: '"digest"\s*:\s*"sha256:(?P<asset_sha256>[0-9a-fA-F]{64})"'
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%asset_sha256%"
+      gorilla_version: "%version%"
+      gorilla_uninstall_script: |
+        $ErrorActionPreference = 'Stop'
+        $uninstaller = Join-Path $env:ProgramW6432 'Notepad++\uninstall.exe'
+        $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+        exit $process.ExitCode

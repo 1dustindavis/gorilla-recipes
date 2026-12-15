@@ -1,0 +1,29 @@
+Description: Stage Zoom Workplace for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.Zoom-Win64
+ParentRecipe: com.github.1dustindavis.download.Zoom-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  OSSLSIGNCODE: osslsigncode
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: ZoomWin64
+    display_name: Zoom Workplace
+    description: Video meetings and team chat
+    check:
+      registry:
+        name: Zoom Workplace (64-bit)
+    installer:
+      type: msi
+    uninstaller:
+      type: msi
+      upgrade_code: "{C819B794-A45C-4F27-9860-0C86492A52CC}"
+Process:
+  # Zoom's MSI ProductVersion uses major.minor.build.
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/AuthenticodeVerify
+    Arguments:
+      signer_sha256: "F0EA1992A0DC1CB283C35138378BBE7617730762B7BF7E386FA71D8E6B9907B8"
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%verified_sha256%"
+      gorilla_version: "%zoom_series%.%zoom_build%"

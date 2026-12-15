@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from copy import deepcopy
 from pathlib import Path
 
@@ -91,6 +93,34 @@ def string_list(values, field):
         raise ProcessorError(f"{field} must be a list of strings")
 
 
+def verify_msix(stream, info, architecture):
+    """Check the package identity against the proposed Gorilla record."""
+    try:
+        with zipfile.ZipFile(stream) as package:
+            manifest = package.getinfo("AppxManifest.xml")
+            if manifest.file_size > 4 * 1024 * 1024:
+                raise ProcessorError("MSIX manifest is too large")
+            root = ET.fromstring(package.read(manifest))
+    except (zipfile.BadZipFile, KeyError, ET.ParseError) as err:
+        raise ProcessorError(f"Cannot read MSIX manifest: {err}") from err
+
+    identity = root.find(
+        "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}Identity"
+    )
+    if identity is None:
+        raise ProcessorError("Missing MSIX identity")
+    expected = {
+        "Name": info["check"]["appx"]["name"],
+        "ProcessorArchitecture": architecture,
+        "Version": info["version"],
+    }
+    for field, value in expected.items():
+        if not value or identity.get(field) != value:
+            raise ProcessorError(
+                f"MSIX {field} mismatch: expected {value}, got {identity.get(field)}"
+            )
+
+
 def verify_uninstaller(root, remover):
     for field in ("product_code", "upgrade_code"):
         if field in remover:
@@ -114,9 +144,9 @@ def package_info(info, version, sha256):
     name = info["item_name"]
     installer = info["installer"]
     kind = installer["type"]
-    if kind not in ("msi", "exe") or set(installer) - {"type", "arguments"}:
+    if kind not in ("msi", "msix", "exe") or set(installer) - {"type", "arguments"}:
         raise ProcessorError(
-            "Specify installer.type (msi or exe) and optional arguments"
+            "Specify installer.type (msi, msix or exe) and optional arguments"
         )
     string_list(installer.get("arguments", []), "installer.arguments")
     for key in ("dependencies", "blocking_apps"):
@@ -136,7 +166,12 @@ def package_info(info, version, sha256):
         )
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", name):
         raise ProcessorError(f"Invalid item_name: {name}")
-    if "uninstaller" in info:
+    if kind == "msix":
+        if installer.get("arguments") or info.get("uninstaller", {"type": "msix"}) != {
+            "type": "msix"
+        }:
+            raise ProcessorError("MSIX uses native removal and no installer arguments")
+    elif "uninstaller" in info:
         remover = info["uninstaller"]
         if remover["type"] not in ("exe", "msi", "ps1"):
             raise ProcessorError("Invalid uninstaller type")
@@ -144,7 +179,13 @@ def package_info(info, version, sha256):
         if "package_id" in remover and not isinstance(remover["package_id"], str):
             raise ProcessorError("uninstaller.package_id must be a string")
     check = info["check"]
-    if set(check) == {"registry"}:
+    if kind == "msix":
+        if set(check) != {"appx"} or not re.fullmatch(
+            r"[A-Za-z0-9.-]{3,50}", check["appx"]["name"]
+        ):
+            raise ProcessorError("Provide an MSIX package identity in check.appx.name")
+        entries, required = [check["appx"]], "name"
+    elif set(check) == {"registry"}:
         entries, required = [check["registry"]], "name"
     elif set(check) == {"file"} and isinstance(check["file"], list) and check["file"]:
         entries, required = check["file"], "path"
@@ -236,7 +277,11 @@ class GorillaImport(Processor):
             "required": True,
             "description": "Independently approved SHA-256.",
         },
-        "pathname": {"required": True, "description": "Downloaded MSI or EXE."},
+        "pathname": {"required": True, "description": "Downloaded MSI, MSIX or EXE."},
+        "msix_architecture": {
+            "required": False,
+            "description": "Expected ProcessorArchitecture for an MSIX installer.",
+        },
         "gorilla_version": {
             "required": True,
             "description": "Dotted numeric application version.",
@@ -318,8 +363,12 @@ class GorillaImport(Processor):
             or source.suffix.lower() != "." + installer["type"]
         ):
             raise ProcessorError(f"Expected a regular {installer['type']} installer")
-        if digest(source) != approved:
-            raise ProcessorError("Installer differs from GORILLA_APPROVED_SHA256")
+        with source.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != approved:
+                raise ProcessorError("Installer differs from GORILLA_APPROVED_SHA256")
+            if installer["type"] == "msix":
+                stream.seek(0)
+                verify_msix(stream, info, self.env.get("msix_architecture"))
         pending, shared_location = pending_catalogs(root, info, catalogs)
         if len(pending) < len(catalogs):
             self.output(f"Preserving existing metadata for {name} {version}.")
@@ -336,7 +385,10 @@ class GorillaImport(Processor):
             if "uninstaller" not in info
             else None
         )
-        if script:
+        if installer["type"] == "msix":
+            if script:
+                raise ProcessorError("MSIX uses native removal")
+        elif script:
             script = script.encode("utf-8")
             location = f"packages/{name}/{name}-{version}-uninstall.ps1"
             script_path = repository_path(root, location)

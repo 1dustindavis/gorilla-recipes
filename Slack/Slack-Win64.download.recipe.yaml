@@ -1,0 +1,15 @@
+Description: Download Slack for 64-bit Windows.
+Identifier: com.github.1dustindavis.download.Slack-Win64
+MinimumVersion: "3.0"
+Input:
+  NAME: Slack
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://slack.com/release-notes/windows/rss
+      re_pattern: 'https://downloads\.slack-edge\.com/desktop-releases/windows/x64/(?P<version>\d+\.\d+\.\d+)/SlackSetup\.exe'
+  - Processor: URLDownloader
+    Arguments:
+      url: https://downloads.slack-edge.com/desktop-releases/windows/x64/%version%/Slack.msix
+      filename: "%NAME%-%version%-x64.msix"
+  - Processor: EndOfCheckPhase

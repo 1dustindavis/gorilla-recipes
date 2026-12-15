@@ -1,0 +1,30 @@
+Description: Stage PowerShell 7 LTS for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.PowerShell-Win64
+ParentRecipe: com.github.1dustindavis.download.PowerShell-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: PowerShellWin64
+    display_name: PowerShell 7 LTS
+    description: PowerShell 7.6 command shell and scripting language
+    check:
+      registry:
+        name: PowerShell 7-x64
+    installer:
+      type: msi
+    uninstaller:
+      type: msi
+      upgrade_code: "{31AB5147-9A97-4452-8443-D9709F0516E1}"
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: "%asset_url%"
+      request_headers:
+        Accept: application/vnd.github+json
+      re_pattern: '"digest"\s*:\s*"sha256:(?P<asset_sha256>[0-9a-fA-F]{64})"'
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%asset_sha256%"
+      gorilla_version: "%version%"
