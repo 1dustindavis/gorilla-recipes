@@ -5,43 +5,23 @@ name: Windows installer checks
     - agent/verify-installer-lifecycle
 permissions: {}
 jobs:
-  vscode:
+  chrome:
     runs-on: windows-latest
-    timeout-minutes: 9
+    timeout-minutes: 7
     steps:
     - shell: powershell
       run: "\n$ErrorActionPreference='Stop'\nSet-Location $env:RUNNER_TEMP\nfunction Fetch($url,$hash,$file) {\n  curl.exe\
         \ -fsSL --retry 2 --max-time 150 -o $file $url\n  if ($LASTEXITCODE -ne 0 -or (Get-FileHash $file).Hash -ne $hash)\
-        \ { throw \"Failed download or checksum: $file\" }\n}\n\nFetch 'https://vscode.download.prss.microsoft.com/dbazure/download/stable/b26542a094470aaf60ce086474e7ff20588b3d0f/VSCodeSetup-x64-1.149.1.exe'\
-        \ '9a88224d66f6e12c4421415dfc7445fefda30ab0792b3dd02300c877a0cf2ea7' 'old.exe'\nFetch 'https://vscode.download.prss.microsoft.com/dbazure/download/stable/c1c08d4bc39acf595a956a93846b9cd257d466af/VSCodeSetup-x64-1.150.0.exe'\
-        \ '5a1c2d31bb091e879e107c948893d541a474b7ddb068f2248488ce54a3b31b68' 'new.exe'\n\n$dir = \"$env:RUNNER_TEMP\\Editor\"\
-        \n$argsSetup = '/DIR=\"' + $dir + '\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /MERGETASKS=!runcode'\n\
-        function Install($file) {\n  $p=Start-Process \"$env:RUNNER_TEMP\\$file\" -ArgumentList $argsSetup -PassThru -Wait\n\
-        \  Write-Host \"Setup exit $($p.ExitCode)\"\n  return $p.ExitCode\n}\nif ((Install 'old.exe') -ne 0) {throw 'Install\
-        \ failed'}\n$exe=\"$dir\\Code.exe\"\n(Get-Item $exe).VersionInfo.FileVersion\n$editor=Start-Process $exe -ArgumentList\
-        \ \"--disable-extensions --disable-gpu --user-data-dir=$env:RUNNER_TEMP\\profile\" -PassThru\nStart-Sleep -Seconds\
-        \ 12\nif ($editor.HasExited) {throw 'Editor failed to launch'}\nWrite-Host \"Running editor pid $($editor.Id)\"\n\
-        $result=Install 'new.exe'\nif ($editor.HasExited) {throw 'Setup closed the editor'}\nWrite-Host \"Editor still running\
-        \ after upgrade attempt, exit $result\"\nStop-Process -Id $editor.Id\nStart-Sleep -Seconds 8\nif ((Install 'new.exe')\
-        \ -ne 0) {throw 'Upgrade failed after closing editor'}\n$version=(Get-Item $exe).VersionInfo.FileVersion\nWrite-Host\
-        \ \"Installed version $version\"\nif ($version -notlike '1.150.0*') {throw 'Wrong version'}\n"
-  sevenzip:
-    runs-on: windows-latest
-    timeout-minutes: 9
-    steps:
-    - shell: powershell
-      run: "\n$ErrorActionPreference='Stop'\nSet-Location $env:RUNNER_TEMP\nfunction Fetch($url,$hash,$file) {\n  curl.exe\
-        \ -fsSL --retry 2 --max-time 150 -o $file $url\n  if ($LASTEXITCODE -ne 0 -or (Get-FileHash $file).Hash -ne $hash)\
-        \ { throw \"Failed download or checksum: $file\" }\n}\n\nFetch 'https://github.com/ip7z/7zip/releases/download/26.05/7z2605-x64.msi'\
-        \ '3fe4ab99fa15629c652944309a2b2bc6e41fc933fc6b63f5df1ebcf3aea68263' 'old.msi'\n$target = \"$env:RUNNER_TEMP\\Old7Zip\"\
-        \n$p = Start-Process msiexec.exe -ArgumentList \"/i old.msi /qn /norestart INSTALLDIR=$target\" -Wait -PassThru\n\
-        if ($p.ExitCode -ne 0) { throw \"MSI install failed $($p.ExitCode)\" }\n$registered = 'HKLM:\\SOFTWARE\\Microsoft\\\
-        Windows\\CurrentVersion\\Uninstall\\{23170F69-40C1-2702-2605-000001000000}'\nGet-ItemProperty $registered | Select\
-        \ DisplayName,Publisher,WindowsInstaller\n@'\n$ErrorActionPreference = 'Stop'\n$key = 'HKLM:\\SOFTWARE\\Microsoft\\\
-        Windows\\CurrentVersion\\Uninstall\\*'\n$products = @(Get-ItemProperty -Path $key | Where-Object {\n    $_.WindowsInstaller\
-        \ -eq 1 -and $_.Publisher -eq 'Igor Pavlov' -and\n    $_.DisplayName -match '^7-Zip [0-9.]+ \\(x64 edition\\)$'\n\
-        })\nif ($products.Count -ne 1) { throw 'Expected one registered 7-Zip MSI' }\n$code = [guid]::ParseExact($products[0].PSChildName,\
-        \ 'B').ToString('B')\n$process = Start-Process -FilePath \"$env:SystemRoot\\System32\\msiexec.exe\" -ArgumentList\
-        \ \"/x $code /qn /norestart\" -Wait -PassThru\nexit $process.ExitCode\n'@ | Set-Content remove.ps1\npowershell.exe\
-        \ -NoProfile -NonInteractive -File .\\remove.ps1\nif ($LASTEXITCODE -ne 0 -or (Test-Path $registered)) {throw 'Removal\
-        \ failed'}\nWrite-Host 'Older 7-Zip MSI removed'\n"
+        \ { throw \"Failed download or checksum: $file\" }\n}\n\nFetch 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi'\
+        \ 'C91B7AE1978271471C109E5E6B7CA76780B2E61D2E2DA1620F4BB45B5A1AAD1A' 'chrome.msi'\n$registered = 'HKLM:\\SOFTWARE\\\
+        Microsoft\\Windows\\CurrentVersion\\Uninstall\\{7FC31B21-4F4E-39CB-ACE0-1E4E75460E5E}'\nif (!(Test-Path $registered))\
+        \ {\n    $p = Start-Process msiexec.exe -ArgumentList '/i chrome.msi /qn /norestart' -Wait -PassThru\n    if ($p.ExitCode\
+        \ -ne 0) { throw \"MSI install failed $($p.ExitCode)\" }\n}\nGet-ItemProperty $registered | Format-List DisplayName,Publisher,WindowsInstaller,DisplayVersion\n\
+        @'\n$ErrorActionPreference = 'Stop'\n$key = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'\n\
+        $products = @(Get-ItemProperty -Path $key | Where-Object {\n    $_.WindowsInstaller -eq 1 -and $_.Publisher -eq 'Google\
+        \ LLC' -and\n    $_.DisplayName -eq 'Google Chrome'\n})\nif ($products.Count -ne 1) { throw 'Expected one registered\
+        \ Google Chrome MSI' }\n$code = [guid]::ParseExact($products[0].PSChildName, 'B').ToString('B')\n$process = Start-Process\
+        \ -FilePath \"$env:SystemRoot\\System32\\msiexec.exe\" -ArgumentList \"/x $code /qn /norestart\" -Wait -PassThru\n\
+        exit $process.ExitCode\n'@ | Set-Content remove.ps1\npowershell.exe -NoProfile -NonInteractive -File .\\remove.ps1\n\
+        if ($LASTEXITCODE -ne 0 -or (Test-Path $registered)) {throw \"Removal failed $LASTEXITCODE\"}\nWrite-Host 'Chrome\
+        \ MSI removed'\n"
