@@ -1,6 +1,6 @@
 Description: Stage the Firefox full installer for 64-bit Windows.
 Identifier: com.github.1dustindavis.gorilla.Firefox-Win64
-ParentRecipe: com.github.jgstew.download.Firefox-Win64
+ParentRecipe: com.github.1dustindavis.download.Firefox-Win64
 MinimumVersion: "3.0"
 Input:
   GORILLA_REPO: ""

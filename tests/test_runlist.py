@@ -46,18 +46,16 @@ class RunlistTests(unittest.TestCase):
             )
         )
 
-        # Substitute only the network parent and external signature tool.
+        # Run the real Firefox downloader against local fixtures.
+        feed = root / "firefox_versions.json"
+        feed.write_text(json.dumps({"LATEST_FIREFOX_VERSION": "1.10"}))
         installer = root / "fixture.exe"
         installer.write_bytes(b"fixture")
-        (recipes / "Fixture.download.recipe.yaml").write_text(
-            yaml.safe_dump(
-                {
-                    "Identifier": "com.github.jgstew.download.Firefox-Win64",
-                    "Input": {"pathname": str(installer), "version": "1.10"},
-                    "Process": [{"Processor": "EndOfCheckPhase"}],
-                }
-            )
-        )
+        parent = recipes / "Firefox/Firefox-Win64.download.recipe.yaml"
+        data = yaml.safe_load(parent.read_bytes())
+        data["Process"][0]["Arguments"]["url"] = feed.as_uri()
+        data["Process"][1]["Arguments"]["url"] = installer.as_uri()
+        parent.write_text(yaml.safe_dump(data))
         verifier = root / "osslsigncode"
         verifier.write_text('#!/bin/sh\ntest "$1" = verify && test -f "$5"\n')
         verifier.chmod(0o755)
