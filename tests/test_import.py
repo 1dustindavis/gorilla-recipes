@@ -1,6 +1,7 @@
 """Run against the real AutoPkg Processor API and an optional released admin binary."""
 
 import hashlib
+import json
 import os
 import subprocess
 import tempfile
@@ -9,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
-from autopkglib import ProcessorError
+from autopkglib import ProcessorError, URLTextSearcher
 
 from SharedProcessors import GorillaImport as importer
 from SharedProcessors.AuthenticodeVerify import AuthenticodeVerify
@@ -29,7 +30,7 @@ class ImportTests(unittest.TestCase):
         self.load_recipe("Firefox", "exe")
 
     def load_recipe(self, folder, extension):
-        recipe = next((ROOT / folder).glob("*.recipe.yaml"))
+        recipe = next((ROOT / folder).glob("*.gorilla.recipe.yaml"))
         data = yaml.safe_load(recipe.read_bytes())
         self.env = data["Input"]
         self.env.update(data["Process"][-1]["Arguments"])
@@ -46,6 +47,64 @@ class ImportTests(unittest.TestCase):
     def stage(self):
         GorillaImport(self.env).main()
         return self.env["gorilla_repo_changed"]
+
+    def test_published_digests(self):
+        digest = "a" * 64
+        asset = ROOT / "7-Zip/7-Zip-Win64.gorilla.recipe.yaml"
+        args = yaml.safe_load(asset.read_bytes())["Process"][0]["Arguments"]
+        search = URLTextSearcher(args)
+        _, fields = search.re_search('{"digest": "sha256:' + digest + '"}')
+        self.assertEqual(fields["asset_sha256"], digest)
+        with self.assertRaises(ProcessorError):
+            search.re_search('{"digest": null}')
+
+        parent = ROOT / "VisualStudioCode/VSCode-Win64.download.recipe.yaml"
+        args = yaml.safe_load(parent.read_bytes())["Process"][0]["Arguments"]
+        search = URLTextSearcher(args)
+        url = "https://vscode.download.prss.microsoft.com/path/VSCodeSetup-x64-1.150.0.exe"
+        release = {"url": url, "name": "1.150.0", "sha256hash": digest}
+        for response in (release, dict(reversed(release.items()))):
+            _, fields = search.re_search(json.dumps(response, indent=2))
+            self.assertEqual(fields["version"], "1.150.0")
+            self.assertEqual(fields["installer_url"], url)
+            self.assertEqual(fields["installer_sha256"], digest)
+        for invalid in (
+            dict(release, url=url.replace("VSCodeSetup", "VSCodeUserSetup")),
+            dict(release, sha256hash="bad"),
+            {"url": url},
+        ):
+            with self.assertRaises(ProcessorError):
+                search.re_search(json.dumps(invalid))
+
+    def test_msi_product_code_override(self):
+        self.load_recipe("Chrome", "msi")
+        remover = {
+            "type": "msi",
+            "product_code": "{7FC31B21-4F4E-39CB-ACE0-1E4E75460E5E}",
+        }
+        self.env["GORILLA_PKGINFO"]["uninstaller"] = remover
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        record = yaml.safe_load(next(self.info.rglob("*.yaml")).read_bytes())
+        self.assertEqual(record["uninstaller"], remover)
+        self.assertFalse(list(self.root.rglob("*.ps1")))
+
+    def test_invalid_msi_codes(self):
+        self.load_recipe("7-Zip", "msi")
+        info = self.env["GORILLA_PKGINFO"]
+        remover = info["uninstaller"]
+        for change in (
+            {"type": "exe"},
+            {"upgrade_code": "bad"},
+            {"product_code": remover["upgrade_code"]},
+            {"location": "remove.msi"},
+            {"arguments": ["/qn"]},
+        ):
+            with self.subTest(change=change):
+                info["uninstaller"] = {**remover, **change}
+                with self.assertRaisesRegex(ProcessorError, "Invalid MSI uninstaller"):
+                    self.stage()
+        self.assertFalse(list(self.info.rglob("*.yaml")))
 
     def test_verified_snapshot(self):
         def verify(args, **kwargs):
@@ -235,8 +294,15 @@ class ImportTests(unittest.TestCase):
         self.stage()
         self.env["gorilla_version"] = "2.0"
         self.stage()
-        self.load_recipe("Chrome", "msi")
-        self.stage()
+        for folder, extension in (
+            ("Chrome", "msi"),
+            ("7-Zip", "msi"),
+            ("VLC", "exe"),
+            ("VisualStudioCode", "exe"),
+        ):
+            self.load_recipe(folder, extension)
+            self.assertTrue(self.stage())
+            self.assertFalse(self.stage())
         self.env["GORILLA_ADMIN"] = os.environ["GORILLA_ADMIN"]
         GorillaBuild(self.env).main()
         (self.root / ".gorilla-admin.lock").mkdir()
@@ -244,11 +310,30 @@ class ImportTests(unittest.TestCase):
             GorillaBuild(self.env).main()
         catalog = yaml.safe_load((self.root / "catalogs/alpha.yaml").read_bytes())
         self.assertEqual(catalog["FirefoxWin64"]["version"], "2.0")
-        chrome = catalog["GoogleChromeWin64"]
-        self.assertEqual(
-            chrome["installer"]["location"], chrome["uninstaller"]["location"]
+        self.assertIn(
+            "/NOCLOSEAPPLICATIONS", catalog["VSCodeWin64"]["installer"]["arguments"]
         )
-        self.assertEqual(chrome["check"]["registry"]["version"], "1.10")
+        self.assertEqual(
+            catalog["GoogleChromeWin64"]["check"]["registry"]["version"], "1.10"
+        )
+        for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
+            self.assertEqual(catalog[name]["check"]["file"][0]["version"], "1.10")
+        for name, code in (
+            ("GoogleChromeWin64", "{C1DFDF69-5945-32F2-A35E-EE94C99C7CF4}"),
+            ("7ZipWin64", "{23170F69-40C1-2702-0000-000004000000}"),
+        ):
+            remover = catalog[name]["uninstaller"]
+            self.assertEqual(remover["type"], "msi")
+            self.assertEqual(remover["upgrade_code"], code)
+            self.assertFalse(remover.get("location"))
+            self.assertFalse(remover.get("hash"))
+        for name in ("FirefoxWin64", "VLCWin64", "VSCodeWin64"):
+            remover = catalog[name]["uninstaller"]
+            self.assertEqual(remover["type"], "ps1")
+            script = self.root / remover["location"]
+            self.assertEqual(
+                hashlib.sha256(script.read_bytes()).hexdigest(), remover["hash"]
+            )
 
 
 if __name__ == "__main__":

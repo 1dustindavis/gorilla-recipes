@@ -11,9 +11,8 @@ Individual recipes may depend on platform-specific tools or paths listed below.
 `GorillaImport` adds an installer and one package-info record per catalog.
 Run `MakeCatalogs.gorilla` after importing to rebuild the catalogs.
 
-Both recipes verify the installer with [osslsigncode](https://github.com/mtrojnar/osslsigncode)
-and check the vendor's signing certificate. New versions signed with the
-same certificate can be imported without approving a new hash each time.
+The recipes check each installer against a pinned signing certificate or a
+published SHA-256 before importing it into the `alpha` catalog.
 
 ## Setup
 
@@ -25,14 +24,21 @@ Imports, builds and cleanup share Gorilla's repository lock. If another
 operation is running, wait for it to finish and retry. For an interrupted
 operation, follow the recovery instructions below before clearing a lock.
 
-Install `osslsigncode` (tested with 2.16) with a working CA bundle. On
-macOS you can use `brew install osslsigncode`. If AutoPkg has a limited
-PATH, set `OSSLSIGNCODE` and `GORILLA_ADMIN` in the relevant overrides to
-absolute executable paths.
+For Firefox, Chrome and VLC, install [osslsigncode](https://github.com/mtrojnar/osslsigncode)
+(tested with 2.16) with a working CA bundle. On macOS you can use
+`brew install osslsigncode`.
 
-Install the [Gorilla admin binary](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.0)
-for your architecture, verify the published checksum and make it available as
-`gorilla-admin`. To start with an empty test repository:
+**Chrome and 7-Zip uninstallation requires Gorilla 2.31.3 or newer**
+on both the catalog builder and Windows clients. Older builders drop MSI codes.
+
+Download [Gorilla](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.3)
+for your runner and verify the published checksum. On macOS and Linux, put
+`gorilla-admin` on your PATH. On Windows, set `GORILLA_ADMIN` in the
+`MakeCatalogs.gorilla` override to the full path to `gorilla.exe`.
+You can also set `OSSLSIGNCODE` and `GORILLA_ADMIN` to absolute paths
+if AutoPkg has a limited PATH.
+
+To start with an empty test repository:
 
 ```sh
 repo="$HOME/gorilla-staging"
@@ -45,7 +51,10 @@ Add the parent repo for each application you need.
 | Recipe | Parent repo | Additional requirements |
 | --- | --- | --- |
 | Firefox-Win64.gorilla | [autopkg/jgstew-recipes](https://github.com/autopkg/jgstew-recipes) | The inherited BigFix steps require `bigfix-prefetch` and `generate-bes-from-template` in AutoPkg's Python environment. |
-| ChromeEnterprise-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | The parent version extractor invokes 7-Zip at `/opt/homebrew/bin/7z` on Apple silicon or `/usr/local/bin/7z` on Intel. Check the actual path before use. |
+| ChromeEnterprise-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | Install 7-Zip. To use a custom path, set `sevenzip_path` in your override (for example, `/usr/bin/7zz`). |
+| 7-Zip-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | Access to the GitHub release asset API for the MSI checksum. |
+| VLC-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | `osslsigncode` for the VideoLAN signature. |
+| VSCode-Win64.gorilla | Included here | Uses the stable system installer for all users. |
 
 ## Import and build
 
@@ -76,12 +85,16 @@ autopkg run -v Firefox-Win64.gorilla -k "GORILLA_REPO=$repo" -k FAIL_RECIPES_WIT
 
 ## Using a runlist
 
-Once you've created all three overrides and set the same `GORILLA_REPO`
-in each, save your import recipes in a plain text file named `gorilla.txt`.
+Add the parent repos you need and create an override for each recipe you plan
+to run, including `MakeCatalogs.gorilla`. Set the same `GORILLA_REPO` in each.
+For example, a plain text runlist named `gorilla.txt` could contain
 
 ```text
 Firefox-Win64.gorilla
 ChromeEnterprise-Win64.gorilla
+7-Zip-Win64.gorilla
+VLC-Win64.gorilla
+VSCode-Win64.gorilla
 ```
 
 To require trust information and build only when every import succeeds, run
@@ -118,13 +131,23 @@ Publish reviewed files with appropriate read permissions for your repository.
 For a new version, rerun the same commands.
 After upstream recipe updates, inspect the changes before updating trust info.
 
-## Signing certificates
+## Installer verification
+
+7-Zip and VS Code use published checksums. The 7-Zip MSI is unsigned, so the
+recipe looks up the exact asset selected by the parent in the
+[ip7z/7zip releases](https://github.com/ip7z/7zip/releases). The included
+`VSCode-Win64.download` recipe gets the system installer URL, version and
+SHA-256 from [Microsoft's update feed](https://update.code.visualstudio.com/api/update/win32-x64/stable/latest).
+These imports trust the release metadata served over HTTPS. They stop if the
+digest is missing or mismatched and don't verify a publisher certificate.
+
+### Signing certificates
 
 `AuthenticodeVerify` verifies a private copy and compares the signer's
 certificate against the SHA-256 fingerprint in the reviewed recipe.
 `GorillaImport` checks the resulting file digest again before staging.
-The initial pins came from the verified Mozilla Corporation Firefox 162.0
-and Google LLC Chrome Enterprise 159.0.8154.59 installers. Verification
+The initial pins came from the verified Firefox 162.0 (Mozilla Corporation),
+Chrome Enterprise 159.0.8154.59 (Google LLC) and VLC 3.0.24 (VideoLAN) installers. Verification
 uses the runner's osslsigncode trust configuration. Missing tools, an
 invalid signature or an unexpected certificate stop the import.
 
@@ -150,23 +173,33 @@ a new fingerprint from a failed check.
 - Use simple portable names with letters, digits, underscores and hyphens.
   The importer sets the catalog, version, installer location and SHA-256.
   Pass `gorilla_version: "%version%"` in the processor step to use the
-  upstream version. See the two recipes for examples.
-- Gorilla supplies silent MSI flags. Chrome opts into reusing its MSI for
-  removal. Firefox uses the full EXE's `/S` install flag. The recipe supplies
+  upstream version. See the application recipes for examples.
+- Chrome and 7-Zip use MSI upgrade codes to remove older versions too.
+  Gorilla requires exactly one matching machine-wide installation. Chrome's
+  code covers x86, x64 and ARM64. To target a specific MSI, replace
+  `upgrade_code` with its `product_code` in `GORILLA_PKGINFO.uninstaller`.
+- VS Code uses `/NOCLOSEAPPLICATIONS` during setup. If files are in use,
+  close VS Code and retry the upgrade.
+- Firefox uses the full EXE's `/S` install flag. The recipe supplies
   a short PowerShell script that runs the installed
   [Firefox helper with /S](https://support.mozilla.org/en-US/kb/silently-install-uninstall-firefox-enterprise)
-  from the default 64-bit installation directory. The importer stages the
-  script and records its SHA-256. A site-provided `uninstaller` dictionary
-  takes precedence. Supply its type, existing repository path and hash.
+  from the default 64-bit installation directory. VLC and VS Code also use
+  scripts to run their installed uninstallers in the default Program Files
+  directories. The importer stages each script and records its SHA-256.
+  A site-provided `uninstaller` takes precedence over the script. For a
+  file-based uninstaller, supply its type, repository path and hash.
 
 ## Repeated and interrupted imports
 
 Existing records are matched by item, catalog and numeric version, including
 equivalent versions like `1.10` and `1.10.0`. Unchanged imports preserve local
 edits. Edit existing package-info deliberately and rebuild for metadata-only
-changes. Keep future defaults in the override. A different payload at the
-same version or a downgrade requires review. Repeat imports check the recorded
-installer and uninstaller hashes and stop if either file is missing or changed.
+changes. Keep future defaults in the override. For existing Chrome or 7-Zip
+overrides, copy the recipe's `uninstaller` block into `GORILLA_PKGINFO` to
+use native MSI removal on future imports. Existing records stay unchanged.
+A different payload at the same version or a downgrade requires review.
+Repeat imports verify the installer and any file-based uninstaller against
+their recorded hashes.
 
 The importer publishes complete files individually, assets first. If interrupted,
 inspect the staging copy and rerun with the same inputs to reuse matching

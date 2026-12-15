@@ -1,0 +1,20 @@
+Description: Download the stable Visual Studio Code system installer for 64-bit Windows.
+Identifier: com.github.1dustindavis.download.VSCode-Win64
+MinimumVersion: "3.0"
+Input:
+  NAME: VSCode
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://update.code.visualstudio.com/api/update/win32-x64/stable/latest
+      # Match both fields in one response, regardless of their order.
+      re_pattern: |-
+        (?x)\A\s*\{
+        (?=[^}]*"sha256hash"\s*:\s*"(?P<installer_sha256>[0-9a-fA-F]{64})")
+        [^}]*"url"\s*:\s*"(?P<installer_url>https://vscode\.download\.prss\.microsoft\.com/
+        [^"]+/VSCodeSetup-x64-(?P<version>\d+\.\d+\.\d+)\.exe)"
+  - Processor: URLDownloader
+    Arguments:
+      url: "%installer_url%"
+      filename: "%NAME%-%version%-x64.exe"
+  - Processor: EndOfCheckPhase

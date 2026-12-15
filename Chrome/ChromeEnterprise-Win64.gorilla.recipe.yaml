@@ -17,6 +17,7 @@ Input:
       type: msi
     uninstaller:
       type: msi
+      upgrade_code: "{C1DFDF69-5945-32F2-A35E-EE94C99C7CF4}"
 Process:
   - Processor: com.github.1dustindavis.gorilla.SharedProcessors/AuthenticodeVerify
     Arguments:

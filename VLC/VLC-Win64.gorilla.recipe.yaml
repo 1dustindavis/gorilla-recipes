@@ -1,0 +1,31 @@
+Description: Stage VLC media player for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.VLC-Win64
+ParentRecipe: com.github.hansen-m.download.VLC-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  OSSLSIGNCODE: osslsigncode
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: VLCWin64
+    display_name: VLC media player
+    description: Play video and audio files and network streams
+    check:
+      file:
+        - path: 'C:\Program Files\VideoLAN\VLC\vlc.exe'
+    installer:
+      type: exe
+      arguments: [/S]
+Process:
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/AuthenticodeVerify
+    Arguments:
+      signer_sha256: "13D255CB1919425FC94170917F458E0CEC043372B844B95AA70C9E6B488E1909"
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%verified_sha256%"
+      gorilla_version: "%version%"
+      gorilla_uninstall_script: |
+        $ErrorActionPreference = 'Stop'
+        $uninstaller = Join-Path $env:ProgramW6432 'VideoLAN\VLC\uninstall.exe'
+        $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+        exit $process.ExitCode
