@@ -1,0 +1,127 @@
+# Gorilla recipe reference
+
+[Setup and available recipes](../README.md)
+
+## Catalog builds and cleanup
+
+`GorillaImport` stages the installer and one package-info record per catalog.
+Staged files are private to the runner by default. Imports, builds and cleanup
+share Gorilla's repository lock. Wait for active operations to finish.
+If an operation was interrupted, see [recovery](#repeated-and-interrupted-imports)
+before clearing a lock.
+
+Run `MakeCatalogs.gorilla` after importing or editing package-info. It calls
+`gorilla-admin admin build --repo` and refuses an empty source tree.
+Every build replaces the entire `catalogs/` directory.
+
+`gorilla-admin admin cleanup --repo "$repo"` previews abandoned items,
+including newly staged apps without manifest references. Review the preview
+before considering `--apply`. Cleanup never runs automatically.
+
+If you want a build even when some imports fail, put `MakeCatalogs.gorilla`
+last in the same runlist.
+
+## Recipe notes
+
+- Chrome's `sevenzip_path` can point to an executable such as `/usr/bin/7zz`.
+- Git's parent downloader uses Python's `certifi` CA bundle.
+- Node.js follows the latest LTS major. PowerShell tracks the 7.6 LTS MSI line.
+- Zoom resolves the download URL first and caches each release separately.
+- VS Code uses the stable system installer for all users.
+- Slack checks the provisioned x64 MSIX package.
+
+## Installer verification
+
+7-Zip, Git, Notepad++ and PowerShell check the SHA-256 of the selected
+GitHub release asset. Node.js checks the x64 MSI against the release's
+`SHASUMS256.txt`. VS Code uses the SHA-256 from
+[Microsoft's update feed](https://update.code.visualstudio.com/api/update/win32-x64/stable/latest).
+These imports trust the release metadata served over HTTPS. They stop if the
+digest is missing or mismatched and don't verify a publisher certificate.
+
+### Signing certificates
+
+`AuthenticodeVerify` verifies a private copy and compares the signer's
+certificate against the SHA-256 fingerprint in the reviewed recipe.
+`GorillaImport` checks the resulting file digest again before staging.
+The recipes use osslsigncode (tested with 2.16) and pin Mozilla, Google, VideoLAN, Zoom and Slack signing certificates.
+Verification uses the runner's osslsigncode trust configuration. Missing tools,
+an invalid signature or an unexpected certificate stop the import.
+
+When a vendor rotates certificates, independently verify the new publisher
+and signature before updating the recipe's `signer_sha256`. On a trusted
+Windows machine, inspect the installer with `signtool verify /pa /v`.
+For a verified signer, get the SHA-256 fingerprint in PowerShell with
+`(Get-AuthenticodeSignature $path).SignerCertificate.GetCertHashString('SHA256')`.
+Review the recipe change before refreshing override trust. Never auto-accept
+a new fingerprint from a failed check.
+
+## Customize an override
+
+- `GORILLA_CATALOGS` is a list of catalog names, initially `[alpha]`.
+  Additional catalogs share the installer. Removing a name does not delete records.
+- `GORILLA_PKGINFO` holds [Gorilla item metadata](https://github.com/1dustindavis/gorilla/blob/main/docs/catalogs.md).
+  Customize the full dictionary in your override. Specify an item name, display
+  name, MSI or EXE installer, and a file or registry check. For MSIX, use
+  `check.appx.name` with the manifest identity and `uninstaller: {type: msix}`.
+  Set `msix_architecture` in the import step. The manifest name, architecture
+  and version must match before import.
+  Check versions default to the application version. Use dotted numeric versions if installed versions differ.
+  Use a list of strings for `dependencies` and a string for `description`.
+  An optional `icon` must reference
+  an existing PNG such as `icons/firefox.png`.
+- Use simple portable names with letters, digits, underscores and hyphens.
+  The importer sets the catalog, version, installer location and SHA-256.
+  Pass `gorilla_version: "%version%"` in the processor step to use the
+  upstream version. See the application recipes for examples.
+- Chrome, 7-Zip, Zoom, Node.js and PowerShell use MSI upgrade codes.
+  Gorilla requires exactly one matching machine-wide installation. Chrome's
+  code covers x86, x64 and ARM64. To target a specific MSI, replace
+  `upgrade_code` with its `product_code` in `GORILLA_PKGINFO.uninstaller`.
+- Slack uses Gorilla's native MSIX provisioning and removal. It leaves
+  legacy Slack EXE installations alone.
+- VS Code uses `/NOCLOSEAPPLICATIONS` during setup. If files are in use,
+  close VS Code and retry the upgrade.
+- Firefox uses the full EXE's `/S` install flag. The recipe supplies
+  a short PowerShell script that runs the installed
+  [Firefox helper with /S](https://support.mozilla.org/en-US/kb/silently-install-uninstall-firefox-enterprise)
+  from the default 64-bit installation directory. VLC, VS Code, Git and Notepad++ also use
+  scripts to run their installed uninstallers in the default Program Files
+  directories. The importer stages each script and records its SHA-256.
+  A site-provided `uninstaller` takes precedence over the script. For a
+  file-based uninstaller, supply its type, repository path and hash.
+
+## Repeated and interrupted imports
+
+Existing records are matched by item, catalog and numeric version, including
+equivalent versions like `1.10` and `1.10.0`. Unchanged imports preserve local
+edits. Edit existing package-info deliberately and rebuild for metadata-only
+changes. Keep future defaults in the override. For existing Chrome or 7-Zip
+overrides, copy the recipe's `uninstaller` block into `GORILLA_PKGINFO` to
+use native MSI removal on future imports. Existing records stay unchanged.
+A different payload at the same version or a downgrade requires review.
+Repeat imports verify the installer and any file-based uninstaller against
+their recorded hashes.
+
+The importer publishes complete files individually, assets first. If interrupted,
+inspect the staging copy and rerun with the same inputs to reuse matching
+assets and finish missing records. Check the
+[admin recovery instructions](https://github.com/1dustindavis/gorilla/blob/main/docs/repo-admin-tools.md)
+if an import, build or cleanup was interrupted. Repeat a failed build even when the
+importer reports no changes.
+
+## Tests
+
+With upstream AutoPkg 3.0 source on `PYTHONPATH` and its Python dependencies installed:
+
+```sh
+PYTHONPATH=/path/to/autopkg/Code GORILLA_ADMIN=/path/to/gorilla-admin \
+  python3 -m unittest discover -s tests -v
+```
+
+Tests use temporary repositories and fixture bytes. Set `GORILLA_ADMIN` to
+include catalog builds and lock contention tests. On Linux, the suite also
+runs an offline AutoPkg runlist with isolated preferences, a fixture download
+recipe and a stand-in for `osslsigncode`. It checks overrides, repeat imports
+and rejection of an untrusted processor change. Live downloads, signature
+verification and Windows deployment remain separate manual checks.
