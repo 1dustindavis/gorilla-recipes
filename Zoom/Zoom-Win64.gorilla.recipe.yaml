@@ -1,11 +1,9 @@
 Description: Stage Zoom Workplace for 64-bit Windows.
 Identifier: com.github.1dustindavis.gorilla.Zoom-Win64
-ParentRecipe: com.github.NickETH.recipes.download.ZoomClientMSI-Win
+ParentRecipe: com.github.1dustindavis.download.Zoom-Win64
 MinimumVersion: "3.0"
 Input:
   GORILLA_REPO: ""
-  PLATFORM: x64
-  DOWNLOAD_URL: https://zoom.us/client/latest/ZoomInstallerFull.msi?archType=x64
   OSSLSIGNCODE: osslsigncode
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
@@ -22,10 +20,6 @@ Input:
       upgrade_code: "{C819B794-A45C-4F27-9860-0C86492A52CC}"
 Process:
   # Zoom's MSI ProductVersion uses major.minor.build.
-  - Processor: com.github.jgstew.SharedProcessors/TextSearcher
-    Arguments:
-      input_string: "%download_url%"
-      re_pattern: '/prod/(?P<zoom_series>\d+\.\d+)\.\d+\.(?P<zoom_build>\d+)/x64/ZoomInstallerFull\.msi'
   - Processor: com.github.1dustindavis.gorilla.SharedProcessors/AuthenticodeVerify
     Arguments:
       signer_sha256: "F0EA1992A0DC1CB283C35138378BBE7617730762B7BF7E386FA71D8E6B9907B8"

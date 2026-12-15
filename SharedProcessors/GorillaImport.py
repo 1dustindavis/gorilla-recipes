@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from copy import deepcopy
 from pathlib import Path
 
@@ -89,6 +91,34 @@ def publish(path, record=None, source=None, script=None):
 def string_list(values, field):
     if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
         raise ProcessorError(f"{field} must be a list of strings")
+
+
+def verify_msix(stream, info, architecture):
+    """Check the package identity against the proposed Gorilla record."""
+    try:
+        with zipfile.ZipFile(stream) as package:
+            manifest = package.getinfo("AppxManifest.xml")
+            if manifest.file_size > 4 * 1024 * 1024:
+                raise ProcessorError("MSIX manifest is too large")
+            root = ET.fromstring(package.read(manifest))
+    except (zipfile.BadZipFile, KeyError, ET.ParseError) as err:
+        raise ProcessorError(f"Cannot read MSIX manifest: {err}") from err
+
+    identity = root.find(
+        "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}Identity"
+    )
+    if identity is None:
+        raise ProcessorError("Missing MSIX identity")
+    expected = {
+        "Name": info["check"]["appx"]["name"],
+        "ProcessorArchitecture": architecture,
+        "Version": info["version"],
+    }
+    for field, value in expected.items():
+        if not value or identity.get(field) != value:
+            raise ProcessorError(
+                f"MSIX {field} mismatch: expected {value}, got {identity.get(field)}"
+            )
 
 
 def verify_uninstaller(root, remover):
@@ -248,6 +278,10 @@ class GorillaImport(Processor):
             "description": "Independently approved SHA-256.",
         },
         "pathname": {"required": True, "description": "Downloaded MSI, MSIX or EXE."},
+        "msix_architecture": {
+            "required": False,
+            "description": "Expected ProcessorArchitecture for an MSIX installer.",
+        },
         "gorilla_version": {
             "required": True,
             "description": "Dotted numeric application version.",
@@ -329,8 +363,12 @@ class GorillaImport(Processor):
             or source.suffix.lower() != "." + installer["type"]
         ):
             raise ProcessorError(f"Expected a regular {installer['type']} installer")
-        if digest(source) != approved:
-            raise ProcessorError("Installer differs from GORILLA_APPROVED_SHA256")
+        with source.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != approved:
+                raise ProcessorError("Installer differs from GORILLA_APPROVED_SHA256")
+            if installer["type"] == "msix":
+                stream.seek(0)
+                verify_msix(stream, info, self.env.get("msix_architecture"))
         pending, shared_location = pending_catalogs(root, info, catalogs)
         if len(pending) < len(catalogs):
             self.output(f"Preserving existing metadata for {name} {version}.")

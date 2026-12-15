@@ -7,11 +7,13 @@ import re
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 import yaml
 from autopkglib import ProcessorError, URLTextSearcher
+from autopkglib.FindAndReplace import FindAndReplace
 
 from SharedProcessors import GorillaImport as importer
 from SharedProcessors.AuthenticodeVerify import AuthenticodeVerify
@@ -44,6 +46,24 @@ class ImportTests(unittest.TestCase):
             gorilla_version="1.10",
             GORILLA_APPROVED_SHA256=hashlib.sha256(b"fixture").hexdigest(),
         )
+
+        if extension == "msix":
+            self.write_msix()
+
+    def write_msix(
+        self, name="com.tinyspeck.slackdesktop", arch="x64", version="1.10.0.0"
+    ):
+        with zipfile.ZipFile(self.source, "w") as package:
+            package.writestr(
+                "AppxManifest.xml",
+                '<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">'
+                f'<Identity Name="{name}" ProcessorArchitecture="{arch}" Version="{version}"/>'
+                "</Package>",
+            )
+        self.env["gorilla_version"] = "1.10.0.0"
+        self.env["GORILLA_APPROVED_SHA256"] = hashlib.sha256(
+            self.source.read_bytes()
+        ).hexdigest()
 
     def stage(self):
         GorillaImport(self.env).main()
@@ -107,29 +127,76 @@ class ImportTests(unittest.TestCase):
         self.assertNotRegex("PowerShell-7.6.11-win-arm64.msi", pattern)
         self.assertNotRegex("PowerShell-7.7.0-win-x64.msi", pattern)
 
-    def test_numeric_versions(self):
-        for folder, source, expected in (
-            ("Git", "Git-2.56.1.2-64-bit.exe", "2.56.1.2"),
-            ("Git", "Git-2.56.1-64-bit.exe", "2.56.1"),
-            (
-                "Zoom",
-                "https://cdn.zoom.us/prod/7.2.5.51704/x64/ZoomInstallerFull.msi",
-                "7.2.51704",
-            ),
-        ):
-            steps = yaml.safe_load(
-                next((ROOT / folder).glob("*.gorilla.recipe.yaml")).read_bytes()
-            )["Process"]
-            args = next(
-                s["Arguments"]
-                for s in steps
-                if s["Processor"].endswith("/TextSearcher")
+    def test_git_versions(self):
+        steps = yaml.safe_load(
+            (ROOT / "Git/Git-Win64.gorilla.recipe.yaml").read_bytes()
+        )["Process"]
+        args = next(
+            s["Arguments"] for s in steps if s["Processor"].endswith("/TextSearcher")
+        )
+        for version in ("2.56.1", "2.56.1.2"):
+            fields = re.search(
+                args["re_pattern"], f"Git-{version}-64-bit.exe"
+            ).groupdict()
+            self.assertEqual(fields["git_version"], version)
+
+    def test_zoom_same_size_update(self):
+        steps = yaml.safe_load(
+            (ROOT / "Zoom/Zoom-Win64.download.recipe.yaml").read_bytes()
+        )["Process"]
+        search = URLTextSearcher(steps[0]["Arguments"])
+        download = steps[1]["Arguments"]
+        self.assertEqual(download["url"], "%zoom_url%")
+        self.assertFalse(download.get("CHECK_FILESIZE_ONLY"))
+        names = set()
+        for version in ("7.2.5.51704", "7.2.6.58000"):
+            url = f"https://cdn.zoom.us/prod/{version}/x64/ZoomInstallerFull.msi"
+            _, fields = search.re_search(
+                f"Location: {url}\r\nContent-Length: 221017600\r\n"
             )
-            fields = re.search(args["re_pattern"], source).groupdict()
-            version = steps[-1]["Arguments"]["gorilla_version"]
-            for key, value in fields.items():
-                version = version.replace(f"%{key}%", value)
-            self.assertEqual(version, expected)
+            self.assertEqual(fields["zoom_url"], url)
+            self.assertEqual(fields["zoom_series"], "7.2")
+            self.assertEqual(fields["zoom_build"], version.split(".")[-1])
+            names.add(download["filename"].replace("%version%", fields["version"]))
+        self.assertEqual(len(names), 2)
+
+    def test_node_checksum_filename(self):
+        steps = yaml.safe_load(
+            (ROOT / "NodeJS/NodeJS-Win64.gorilla.recipe.yaml").read_bytes()
+        )["Process"]
+        args = steps[0]["Arguments"]
+        args["input_string"] = args["input_string"].replace("%version%", "26.15.0")
+        FindAndReplace(args).main()
+        search = steps[1]["Arguments"]
+        search["re_pattern"] = search["re_pattern"].replace(
+            "%version_pattern%", args["version_pattern"]
+        )
+        matcher = URLTextSearcher(search)
+        checksum = "a" * 64
+        _, fields = matcher.re_search(f"{checksum}  node-v26.15.0-x64.msi\n")
+        self.assertEqual(fields["asset_sha256"], checksum)
+        with self.assertRaises(ProcessorError):
+            matcher.re_search(f"{checksum}  node-v26x15y0-x64.msi\n")
+
+    def test_msix_manifest_mismatch(self):
+        self.load_recipe("Slack", "msix")
+        for change in (
+            {"name": "another.app"},
+            {"arch": "arm64"},
+            {"version": "1.9.0.0"},
+        ):
+            with self.subTest(change=change):
+                self.write_msix(**change)
+                with self.assertRaisesRegex(ProcessorError, "MSIX .* mismatch"):
+                    self.stage()
+        self.source.write_bytes(b"invalid zip")
+        self.env["GORILLA_APPROVED_SHA256"] = hashlib.sha256(
+            self.source.read_bytes()
+        ).hexdigest()
+        with self.assertRaisesRegex(ProcessorError, "MSIX manifest"):
+            self.stage()
+        self.assertFalse((self.root / "packages").exists())
+        self.assertFalse(list(self.info.iterdir()))
 
     def test_msix(self):
         self.load_recipe("Slack", "msix")
@@ -421,7 +488,7 @@ class ImportTests(unittest.TestCase):
             self.assertFalse(remover.get("hash"))
         slack = catalog["SlackWin64"]
         self.assertEqual(slack["check"]["appx"]["name"], "com.tinyspeck.slackdesktop")
-        self.assertEqual(slack["check"]["appx"]["version"], "1.10")
+        self.assertEqual(slack["check"]["appx"]["version"], "1.10.0.0")
         self.assertEqual(slack["uninstaller"]["type"], "msix")
         for name in (
             "FirefoxWin64",

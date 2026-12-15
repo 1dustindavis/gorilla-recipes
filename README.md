@@ -55,7 +55,7 @@ Add the listed recipe repos for the apps you need.
 | 7-Zip-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | Access to the GitHub release asset API for the MSI checksum. |
 | VLC-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | `osslsigncode` for the VideoLAN signature. |
 | VSCode-Win64.gorilla | Included here | Uses the stable system installer for all users. |
-| Zoom-Win64.gorilla | [autopkg/NickETH-recipes](https://github.com/autopkg/NickETH-recipes) and [autopkg/jgstew-recipes](https://github.com/autopkg/jgstew-recipes) | Uses the x64 Zoom Workplace MSI and the version in the download URL. |
+| Zoom-Win64.gorilla | Included here | Resolves the x64 MSI URL first and caches each Zoom release separately. |
 | NotepadPlusPlus-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | Notepad++ x64 installer from GitHub. |
 | Git-Win64.gorilla | [autopkg/jgstew-recipes](https://github.com/autopkg/jgstew-recipes) | Git for Windows. The parent downloader uses Python's `certifi` CA bundle. |
 | NodeJS-Win64.gorilla | Included here | Latest Node.js LTS x64 MSI. Follows new LTS majors. |
@@ -177,6 +177,8 @@ a new fingerprint from a failed check.
   Customize the full dictionary in your override. Specify an item name, display
   name, MSI or EXE installer, and a file or registry check. For MSIX, use
   `check.appx.name` with the manifest identity and `uninstaller: {type: msix}`.
+  Set `msix_architecture` in the import step. The manifest name, architecture
+  and version must match before import.
   Check versions default to the application version. Use dotted numeric versions if installed versions differ.
   Use a list of strings for `dependencies` and a string for `description`.
   An optional `icon` must reference
