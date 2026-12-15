@@ -1,0 +1,58 @@
+name: Windows recipe validation
+'on':
+  push:
+    branches:
+    - agent/windows-six-check
+permissions: {}
+jobs:
+  Git:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+    - shell: powershell
+      run: "$ErrorActionPreference='Stop'\nSet-Location $env:RUNNER_TEMP\ncurl.exe -fsSL --retry 2 --max-time 150 -o git.exe 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe'\n\
+        if ($LASTEXITCODE -ne 0 -or (Get-FileHash git.exe).Hash -ne '4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f')\
+        \ {throw 'Unexpected download'}\nfunction Run-Setup($path, $options) {\n  $p = Start-Process $path -ArgumentList $options -Wait\
+        \ -PassThru\n  if ($p.ExitCode -ne 0) {throw \"Setup returned $($p.ExitCode)\"}\n}\n\n$gitRoot = \"$env:RUNNER_TEMP\\GitTest\"\
+        \nRun-Setup .\\git.exe \"/DIR=`\"$gitRoot`\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS\"\nforeach ($file\
+        \ in @('cmd\\git.exe','bin\\git.exe','mingw64\\bin\\git.exe','git-bash.exe')) {\n  (Get-Item \"$gitRoot\\$file\").VersionInfo\
+        \ | Format-List FileName,FileVersion,ProductVersion,FileMajorPart,FileMinorPart,FileBuildPart,FilePrivatePart\n}\nRun-Setup\
+        \ \"$gitRoot\\unins000.exe\" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'\nif(Test-Path \"$gitRoot\\cmd\\git.exe\"){throw 'Git\
+        \ still installed'}\n"
+  Notepad:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+    - shell: powershell
+      run: "$ErrorActionPreference='Stop'\nSet-Location $env:RUNNER_TEMP\ncurl.exe -fsSL --retry 2 --max-time 150 -o npp.exe 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe'\n\
+        if ($LASTEXITCODE -ne 0 -or (Get-FileHash npp.exe).Hash -ne 'ce3267f5c4e7e42f847e00f4b20234da6150647203033cdde34a69593efc3152')\
+        \ {throw 'Unexpected download'}\nfunction Run-Setup($path, $options) {\n  $p = Start-Process $path -ArgumentList $options -Wait\
+        \ -PassThru\n  if ($p.ExitCode -ne 0) {throw \"Setup returned $($p.ExitCode)\"}\n}\n\nRun-Setup .\\npp.exe '/S'\n$exe = \"$env:ProgramW6432\\\
+        Notepad++\\notepad++.exe\"\n(Get-Item $exe).VersionInfo | Format-List FileName,FileVersion,ProductVersion,FileMajorPart,FileMinorPart,FileBuildPart,FilePrivatePart\n\
+        Run-Setup \"$env:ProgramW6432\\Notepad++\\uninstall.exe\" '/S'\nif(Test-Path $exe){throw 'Notepad++ still installed'}\n"
+  Zoom:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+    - shell: powershell
+      run: "$ErrorActionPreference='Stop'\nSet-Location $env:RUNNER_TEMP\ncurl.exe -fsSL --retry 2 --max-time 150 -o zoom.msi 'https://cdn.zoom.us/prod/7.2.5.51704/x64/ZoomInstallerFull.msi'\n\
+        if ($LASTEXITCODE -ne 0 -or (Get-FileHash zoom.msi).Hash -ne '8e81e0d7dc401880c4cdfd14db8bed51308608b7aa67fa1e2ca31ccaa71cad93')\
+        \ {throw 'Unexpected download'}\nfunction Run-Setup($path, $options) {\n  $p = Start-Process $path -ArgumentList $options -Wait\
+        \ -PassThru\n  if ($p.ExitCode -ne 0) {throw \"Setup returned $($p.ExitCode)\"}\n}\n\nRun-Setup msiexec.exe '/i zoom.msi /qn\
+        \ /norestart'\n$key = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{BFA42BDB-0E66-4161-8D09-B48D2C9FC90F}'\n\
+        Get-ItemProperty $key | Format-List DisplayName,DisplayVersion\nRun-Setup msiexec.exe '/x {BFA42BDB-0E66-4161-8D09-B48D2C9FC90F}\
+        \ /qn /norestart'\nif(Test-Path $key){throw 'Zoom still installed'}\n"
+  Slack:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+    - shell: powershell
+      run: "$ErrorActionPreference='Stop'\nSet-Location $env:RUNNER_TEMP\ncurl.exe -fsSL --retry 2 --max-time 150 -o Slack.msix 'https://downloads.slack-edge.com/desktop-releases/windows/x64/4.53.304/Slack.msix'\n\
+        if ($LASTEXITCODE -ne 0 -or (Get-FileHash Slack.msix).Hash -ne 'e27c40ccf68fa779bd8acc76b59ee791a71ec20252725e24d3254343fda59446')\
+        \ {throw 'Unexpected download'}\nfunction Run-Setup($path, $options) {\n  $p = Start-Process $path -ArgumentList $options -Wait\
+        \ -PassThru\n  if ($p.ExitCode -ne 0) {throw \"Setup returned $($p.ExitCode)\"}\n}\n\nAdd-AppxProvisionedPackage -Online -PackagePath\
+        \ \"$env:RUNNER_TEMP\\Slack.msix\" -SkipLicense\n$pkg = Get-AppxProvisionedPackage -Online | Where-Object DisplayName -eq 'com.tinyspeck.slackdesktop'\n\
+        if (!$pkg) {throw 'Missing Slack'}\n$pkg | Format-List DisplayName,Version,PackageName\nRemove-AppxProvisionedPackage -Online\
+        \ -PackageName $pkg.PackageName\nGet-AppxPackage -Name 'com.tinyspeck.slackdesktop' -AllUsers | Remove-AppxPackage -AllUsers\
+        \ -ErrorAction SilentlyContinue\nif (Get-AppxProvisionedPackage -Online | Where-Object DisplayName -eq 'com.tinyspeck.slackdesktop')\
+        \ {throw 'Slack still provisioned'}\n"
