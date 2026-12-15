@@ -52,7 +52,7 @@ Use `autopkg repo-add` with the linked repository URL where listed.
 | --- | --- | --- |
 | 7-Zip-Win64.gorilla | [hansen-m-recipes][hansen] | — |
 | ChromeEnterprise-Win64.gorilla | [hansen-m-recipes][hansen] | 7-Zip, osslsigncode |
-| Firefox-Win64.gorilla | [jgstew-recipes][jgstew] | osslsigncode, Python packages below |
+| Firefox-Win64.gorilla | — | osslsigncode |
 | Git-Win64.gorilla | [jgstew-recipes][jgstew] | — |
 | NodeJS-Win64.gorilla | — | — |
 | NotepadPlusPlus-Win64.gorilla | [hansen-m-recipes][hansen] | — |
@@ -65,13 +65,9 @@ Use `autopkg repo-add` with the linked repository URL where listed.
 [hansen]: https://github.com/autopkg/hansen-m-recipes
 [jgstew]: https://github.com/autopkg/jgstew-recipes
 
-- [osslsigncode](https://github.com/mtrojnar/osslsigncode) needs a working
-  CA bundle. On macOS, use `brew install osslsigncode`. Set `OSSLSIGNCODE`
-  or Chrome's `sevenzip_path` in an override for custom tool paths.
-- Firefox's Windows downloader inherits a [shared Mozilla recipe](https://github.com/autopkg/jgstew-recipes/blob/main/Mozilla/Firefox-Mac.download.recipe.yaml)
-  that prepares BigFix metadata. Install `bigfix-prefetch` and
-  `generate-bes-from-template` in AutoPkg's Python environment.
-  You don't need a BigFix agent or server.
+[osslsigncode](https://github.com/mtrojnar/osslsigncode) needs a working
+CA bundle. On macOS, use `brew install osslsigncode`. Set `OSSLSIGNCODE`
+or Chrome's `sevenzip_path` in an override for custom tool paths.
 
 ## Run multiple recipes
 

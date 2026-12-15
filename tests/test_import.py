@@ -103,6 +103,11 @@ class ImportTests(unittest.TestCase):
             args = yaml.safe_load(recipe.read_bytes())["Process"][0]["Arguments"]
             return URLTextSearcher(args).re_search(text)[1]["version"]
 
+        firefox = {"FIREFOX_ESR": "153.9.0esr", "LATEST_FIREFOX_VERSION": "162.0.1"}
+        self.assertEqual(search("Firefox", json.dumps(firefox)), "162.0.1")
+        with self.assertRaises(ProcessorError):
+            search("Firefox", '{"LATEST_FIREFOX_VERSION": "163.0b4"}')
+
         releases = [
             {"version": "v27.0.0", "files": ["win-x64-msi"], "lts": False},
             {"version": "v26.16.0", "files": ["win-arm64-msi"], "lts": "Lithium"},
