@@ -1,0 +1,8 @@
+Description: Rebuild catalogs from the Gorilla staging repository.
+Identifier: com.github.1dustindavis.gorilla.MakeCatalogs
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  GORILLA_ADMIN: gorilla-admin
+Process:
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaBuild

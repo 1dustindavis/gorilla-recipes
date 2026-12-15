@@ -1,0 +1,27 @@
+Description: Stage the Google Chrome Enterprise MSI for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.ChromeEnterprise-Win64
+ParentRecipe: com.github.hansen-m.download.googlechrome-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  OSSLSIGNCODE: osslsigncode
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: GoogleChromeWin64
+    display_name: Google Chrome Enterprise
+    description: Machine-wide Chrome for Windows
+    check:
+      registry:
+        name: Google Chrome
+    installer:
+      type: msi
+    uninstaller:
+      type: msi
+Process:
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/AuthenticodeVerify
+    Arguments:
+      signer_sha256: "2029505D14BAF18AF60A0D1A7D8B56447DB643B32FAA849D4C08D2AB1FF3A4FD"
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%verified_sha256%"
+      gorilla_version: "%version%"

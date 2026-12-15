@@ -1,0 +1,58 @@
+name: Import tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: gorilla-admin-2.31.0-linux-amd64
+            sha256: b15c74d181dce12e0fa0bc182615f4000b9f94534983c0666d64b7843cb35b2f
+          - os: windows-latest
+            asset: gorilla-2.31.0.exe
+            sha256: 4a400fd7da242530088b70678ad3e63e2dbb5f156e92017e1656cdce0d74d273
+          - os: macos-latest
+            asset: gorilla-admin-2.31.0-darwin-arm64
+            sha256: f3708400e416e30266f1ffbd3a25a9812017e7a8ec1504a647eba742145aa13e
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/checkout@v4
+        with:
+          repository: autopkg/autopkg
+          ref: c36e58f8d3d8ddb70b6c2d848d2ceca7f767ce5c # 3.0.0
+          path: upstream
+      - name: Install AutoPkg dependencies
+        run: >-
+          python -m pip install appdirs certifi lxml pyyaml
+          "xattr; sys_platform != 'win32'"
+          "pyobjc-framework-Cocoa; sys_platform == 'darwin'"
+      - name: Download and verify Gorilla
+        shell: python
+        run: |
+          import hashlib
+          from pathlib import Path
+          from urllib.request import urlretrieve
+
+          asset = Path("${{ matrix.asset }}")
+          urlretrieve(f"https://github.com/1dustindavis/gorilla/releases/download/v2.31.0/{asset.name}", asset)
+          if hashlib.sha256(asset.read_bytes()).hexdigest() != "${{ matrix.sha256 }}":
+              raise SystemExit(f"Checksum mismatch for {asset}")
+          asset.chmod(0o755)
+      - name: Test imports and catalog generation
+        env:
+          PYTHONPATH: ${{ github.workspace }}/upstream/Code
+          GORILLA_ADMIN: ${{ github.workspace }}/${{ matrix.asset }}
+        run: python -m unittest discover -s tests -v

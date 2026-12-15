@@ -1,0 +1,5 @@
+Description: Shared processors for Gorilla recipes.
+Identifier: com.github.1dustindavis.gorilla.SharedProcessors
+MinimumVersion: "3.0"
+Input: {}
+Process: []
