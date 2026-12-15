@@ -7,8 +7,12 @@ Process:
   - Processor: URLTextSearcher
     Arguments:
       url: https://update.code.visualstudio.com/api/update/win32-x64/stable/latest
-      re_pattern: >-
-        "url"\s*:\s*"(?P<installer_url>https://vscode\.download\.prss\.microsoft\.com/[^"]+/VSCodeSetup-x64-(?P<version>\d+\.\d+\.\d+)\.exe)"[^}]*"sha256hash"\s*:\s*"(?P<installer_sha256>[0-9a-fA-F]{64})"
+      # Match both fields in one response, regardless of their order.
+      re_pattern: |-
+        (?x)\A\s*\{
+        (?=[^}]*"sha256hash"\s*:\s*"(?P<installer_sha256>[0-9a-fA-F]{64})")
+        [^}]*"url"\s*:\s*"(?P<installer_url>https://vscode\.download\.prss\.microsoft\.com/
+        [^"]+/VSCodeSetup-x64-(?P<version>\d+\.\d+\.\d+)\.exe)"
   - Processor: URLDownloader
     Arguments:
       url: "%installer_url%"

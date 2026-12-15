@@ -14,7 +14,7 @@ Input:
         - path: 'C:\Program Files\Microsoft VS Code\Code.exe'
     installer:
       type: exe
-      arguments: [/VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART, /MERGETASKS=!runcode]
+      arguments: [/VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART, /NOCLOSEAPPLICATIONS, /MERGETASKS=!runcode]
 Process:
   - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
     Arguments:

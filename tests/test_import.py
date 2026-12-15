@@ -1,6 +1,7 @@
 """Run against the real AutoPkg Processor API and an optional released admin binary."""
 
 import hashlib
+import json
 import os
 import subprocess
 import tempfile
@@ -61,19 +62,89 @@ class ImportTests(unittest.TestCase):
         args = yaml.safe_load(parent.read_bytes())["Process"][0]["Arguments"]
         search = URLTextSearcher(args)
         url = "https://vscode.download.prss.microsoft.com/path/VSCodeSetup-x64-1.150.0.exe"
-        response = (
-            '{"url":"' + url + '","name":"1.150.0","sha256hash":"' + digest + '"}'
-        )
-        _, fields = search.re_search(response)
-        self.assertEqual(fields["version"], "1.150.0")
-        self.assertEqual(fields["installer_url"], url)
-        self.assertEqual(fields["installer_sha256"], digest)
+        release = {"url": url, "name": "1.150.0", "sha256hash": digest}
+        for response in (release, dict(reversed(release.items()))):
+            _, fields = search.re_search(json.dumps(response, indent=2))
+            self.assertEqual(fields["version"], "1.150.0")
+            self.assertEqual(fields["installer_url"], url)
+            self.assertEqual(fields["installer_sha256"], digest)
         for invalid in (
-            response.replace("VSCodeSetup", "VSCodeUserSetup"),
-            response.replace(digest, "bad"),
+            dict(release, url=url.replace("VSCodeSetup", "VSCodeUserSetup")),
+            dict(release, sha256hash="bad"),
+            {"url": url},
         ):
             with self.assertRaises(ProcessorError):
-                search.re_search(invalid)
+                search.re_search(json.dumps(invalid))
+
+    @unittest.skipUnless(os.name == "nt", "Requires Windows PowerShell")
+    def test_installed_msi_removal(self):
+        # Run the recipe scripts against older registrations without installing software.
+        for folder, name, publisher, code in (
+            (
+                "7-Zip",
+                "7-Zip 26.05 (x64 edition)",
+                "Igor Pavlov",
+                "{23170F69-40C1-2702-2605-000001000000}",
+            ),
+            (
+                "Chrome",
+                "Google Chrome",
+                "Google LLC",
+                "{B3DB5E18-7FDA-3432-9931-2E60D41BD242}",
+            ),
+        ):
+            self.load_recipe(folder, "msi")
+            script = self.root / "remove.ps1"
+            stub = r"""
+$entry = [pscustomobject]@{
+    WindowsInstaller=1; DisplayName=$env:APP_NAME
+    Publisher=$env:VENDOR; PSChildName=$env:PRODUCT_CODE
+}
+function Get-ItemProperty($Path) {
+    if ($Path -ne 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*') { throw 'Wrong registry path' }
+    $entry
+    if ($env:DUPLICATE -eq 'yes') { $entry }
+}
+function Start-Process($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru) {
+    if ($FilePath -ne "$env:SystemRoot\System32\msiexec.exe" -or
+        $ArgumentList -ne "/x $env:PRODUCT_CODE /qn /norestart" -or
+        !$Wait -or !$PassThru) { throw 'Wrong uninstall command' }
+    [pscustomobject]@{ExitCode=42}
+}
+"""
+            script.write_text(stub + self.env["gorilla_uninstall_script"])
+            env = dict(
+                os.environ,
+                APP_NAME=name,
+                VENDOR=publisher,
+                PRODUCT_CODE=code,
+                DUPLICATE="no",
+            )
+            for override in (
+                {},
+                {"DUPLICATE": "yes"},
+                {"APP_NAME": name + " Beta"},
+                {"PRODUCT_CODE": "invalid"},
+            ):
+                with self.subTest(folder=folder, override=override):
+                    result = subprocess.run(
+                        [
+                            "powershell.exe",
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-File",
+                            str(script),
+                        ],
+                        env=dict(env, **override),
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(
+                        result.returncode, 1 if override else 42, result.stderr
+                    )
 
     def test_verified_snapshot(self):
         def verify(args, **kwargs):
@@ -279,23 +350,21 @@ class ImportTests(unittest.TestCase):
             GorillaBuild(self.env).main()
         catalog = yaml.safe_load((self.root / "catalogs/alpha.yaml").read_bytes())
         self.assertEqual(catalog["FirefoxWin64"]["version"], "2.0")
-        for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
-            item = catalog[name]
-            self.assertEqual(item["check"]["file"][0]["version"], "1.10")
-            remover = item["uninstaller"]
-            if name == "7ZipWin64":
-                self.assertEqual(remover["location"], item["installer"]["location"])
-            else:
-                self.assertEqual(remover["type"], "ps1")
-                script = self.root / remover["location"]
-                self.assertEqual(
-                    hashlib.sha256(script.read_bytes()).hexdigest(), remover["hash"]
-                )
-        chrome = catalog["GoogleChromeWin64"]
-        self.assertEqual(
-            chrome["installer"]["location"], chrome["uninstaller"]["location"]
+        self.assertIn(
+            "/NOCLOSEAPPLICATIONS", catalog["VSCodeWin64"]["installer"]["arguments"]
         )
-        self.assertEqual(chrome["check"]["registry"]["version"], "1.10")
+        self.assertEqual(
+            catalog["GoogleChromeWin64"]["check"]["registry"]["version"], "1.10"
+        )
+        for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
+            self.assertEqual(catalog[name]["check"]["file"][0]["version"], "1.10")
+        for item in catalog.values():
+            remover = item["uninstaller"]
+            self.assertEqual(remover["type"], "ps1")
+            script = self.root / remover["location"]
+            self.assertEqual(
+                hashlib.sha256(script.read_bytes()).hexdigest(), remover["hash"]
+            )
 
 
 if __name__ == "__main__":

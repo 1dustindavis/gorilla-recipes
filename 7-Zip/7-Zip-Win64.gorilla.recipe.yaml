@@ -14,8 +14,6 @@ Input:
         - path: 'C:\Program Files\7-Zip\7z.exe'
     installer:
       type: msi
-    uninstaller:
-      type: msi
 Process:
   # The MSI is unsigned. Ask GitHub for the digest of the exact release asset.
   - Processor: URLTextSearcher
@@ -28,3 +26,14 @@ Process:
     Arguments:
       GORILLA_APPROVED_SHA256: "%asset_sha256%"
       gorilla_version: "%version%"
+      gorilla_uninstall_script: |
+        $ErrorActionPreference = 'Stop'
+        $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        $products = @(Get-ItemProperty -Path $key | Where-Object {
+            $_.WindowsInstaller -eq 1 -and $_.Publisher -eq 'Igor Pavlov' -and
+            $_.DisplayName -match '^7-Zip [0-9.]+ \(x64 edition\)$'
+        })
+        if ($products.Count -ne 1) { throw 'Expected one registered 7-Zip MSI' }
+        $code = [guid]::ParseExact($products[0].PSChildName, 'B').ToString('B')
+        $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/x $code /qn /norestart" -Wait -PassThru
+        exit $process.ExitCode

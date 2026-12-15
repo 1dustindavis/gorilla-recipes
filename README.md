@@ -171,8 +171,13 @@ a new fingerprint from a failed check.
   The importer sets the catalog, version, installer location and SHA-256.
   Pass `gorilla_version: "%version%"` in the processor step to use the
   upstream version. See the application recipes for examples.
-- Gorilla supplies silent MSI flags. Chrome and 7-Zip reuse their MSIs for
-  removal. Firefox uses the full EXE's `/S` install flag. The recipe supplies
+- Gorilla supplies silent MSI flags. Chrome and 7-Zip look up the installed
+  machine-wide MSI product code for removal. If the 64-bit uninstall registry
+  has no matching MSI or more than one, the script stops. This lets you remove
+  an older installation after the catalog advances.
+- VS Code uses `/NOCLOSEAPPLICATIONS` during setup. If files are in use,
+  close VS Code and retry the upgrade.
+- Firefox uses the full EXE's `/S` install flag. The recipe supplies
   a short PowerShell script that runs the installed
   [Firefox helper with /S](https://support.mozilla.org/en-US/kb/silently-install-uninstall-firefox-enterprise)
   from the default 64-bit installation directory. VLC and VS Code also use
@@ -185,8 +190,11 @@ a new fingerprint from a failed check.
 Existing records are matched by item, catalog and numeric version, including
 equivalent versions like `1.10` and `1.10.0`. Unchanged imports preserve local
 edits. Edit existing package-info deliberately and rebuild for metadata-only
-changes. Keep future defaults in the override. A different payload at the
-same version or a downgrade requires review. Repeat imports check the recorded
+changes. Keep future defaults in the override. If an old Chrome or 7-Zip
+override includes `uninstaller: {type: msi}`, remove that entry to use the
+new script on future imports. Existing records keep their original uninstaller.
+A different payload at the same version or a downgrade requires review.
+Repeat imports check the recorded
 installer and uninstaller hashes and stop if either file is missing or changed.
 
 The importer publishes complete files individually, assets first. If interrupted,
