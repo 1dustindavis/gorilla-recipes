@@ -1,0 +1,30 @@
+Description: Stage the 64-bit 7-Zip MSI for Windows.
+Identifier: com.github.1dustindavis.gorilla.7-Zip-Win64
+ParentRecipe: com.github.hansen-m.download.7zip-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: 7ZipWin64
+    display_name: 7-Zip
+    description: Create and extract compressed archives
+    check:
+      file:
+        - path: 'C:\Program Files\7-Zip\7z.exe'
+    installer:
+      type: msi
+    uninstaller:
+      type: msi
+Process:
+  # The MSI is unsigned. Ask GitHub for the digest of the exact release asset.
+  - Processor: URLTextSearcher
+    Arguments:
+      url: "%asset_url%"
+      request_headers:
+        Accept: application/vnd.github+json
+      re_pattern: '"digest"\s*:\s*"sha256:(?P<asset_sha256>[0-9a-fA-F]{64})"'
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%asset_sha256%"
+      gorilla_version: "%version%"

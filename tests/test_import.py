@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
-from autopkglib import ProcessorError
+from autopkglib import ProcessorError, URLTextSearcher
 
 from SharedProcessors import GorillaImport as importer
 from SharedProcessors.AuthenticodeVerify import AuthenticodeVerify
@@ -29,7 +29,7 @@ class ImportTests(unittest.TestCase):
         self.load_recipe("Firefox", "exe")
 
     def load_recipe(self, folder, extension):
-        recipe = next((ROOT / folder).glob("*.recipe.yaml"))
+        recipe = next((ROOT / folder).glob("*.gorilla.recipe.yaml"))
         data = yaml.safe_load(recipe.read_bytes())
         self.env = data["Input"]
         self.env.update(data["Process"][-1]["Arguments"])
@@ -46,6 +46,34 @@ class ImportTests(unittest.TestCase):
     def stage(self):
         GorillaImport(self.env).main()
         return self.env["gorilla_repo_changed"]
+
+    def test_published_digests(self):
+        digest = "a" * 64
+        asset = ROOT / "7-Zip/7-Zip-Win64.gorilla.recipe.yaml"
+        args = yaml.safe_load(asset.read_bytes())["Process"][0]["Arguments"]
+        search = URLTextSearcher(args)
+        _, fields = search.re_search('{"digest": "sha256:' + digest + '"}')
+        self.assertEqual(fields["asset_sha256"], digest)
+        with self.assertRaises(ProcessorError):
+            search.re_search('{"digest": null}')
+
+        parent = ROOT / "VisualStudioCode/VSCode-Win64.download.recipe.yaml"
+        args = yaml.safe_load(parent.read_bytes())["Process"][0]["Arguments"]
+        search = URLTextSearcher(args)
+        url = "https://vscode.download.prss.microsoft.com/path/VSCodeSetup-x64-1.150.0.exe"
+        response = (
+            '{"url":"' + url + '","name":"1.150.0","sha256hash":"' + digest + '"}'
+        )
+        _, fields = search.re_search(response)
+        self.assertEqual(fields["version"], "1.150.0")
+        self.assertEqual(fields["installer_url"], url)
+        self.assertEqual(fields["installer_sha256"], digest)
+        for invalid in (
+            response.replace("VSCodeSetup", "VSCodeUserSetup"),
+            response.replace(digest, "bad"),
+        ):
+            with self.assertRaises(ProcessorError):
+                search.re_search(invalid)
 
     def test_verified_snapshot(self):
         def verify(args, **kwargs):
@@ -235,8 +263,15 @@ class ImportTests(unittest.TestCase):
         self.stage()
         self.env["gorilla_version"] = "2.0"
         self.stage()
-        self.load_recipe("Chrome", "msi")
-        self.stage()
+        for folder, extension in (
+            ("Chrome", "msi"),
+            ("7-Zip", "msi"),
+            ("VLC", "exe"),
+            ("VisualStudioCode", "exe"),
+        ):
+            self.load_recipe(folder, extension)
+            self.assertTrue(self.stage())
+            self.assertFalse(self.stage())
         self.env["GORILLA_ADMIN"] = os.environ["GORILLA_ADMIN"]
         GorillaBuild(self.env).main()
         (self.root / ".gorilla-admin.lock").mkdir()
@@ -244,6 +279,18 @@ class ImportTests(unittest.TestCase):
             GorillaBuild(self.env).main()
         catalog = yaml.safe_load((self.root / "catalogs/alpha.yaml").read_bytes())
         self.assertEqual(catalog["FirefoxWin64"]["version"], "2.0")
+        for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
+            item = catalog[name]
+            self.assertEqual(item["check"]["file"][0]["version"], "1.10")
+            remover = item["uninstaller"]
+            if name == "7ZipWin64":
+                self.assertEqual(remover["location"], item["installer"]["location"])
+            else:
+                self.assertEqual(remover["type"], "ps1")
+                script = self.root / remover["location"]
+                self.assertEqual(
+                    hashlib.sha256(script.read_bytes()).hexdigest(), remover["hash"]
+                )
         chrome = catalog["GoogleChromeWin64"]
         self.assertEqual(
             chrome["installer"]["location"], chrome["uninstaller"]["location"]

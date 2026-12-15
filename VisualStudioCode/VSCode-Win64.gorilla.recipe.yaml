@@ -1,0 +1,27 @@
+Description: Stage Visual Studio Code for all users on 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.VSCode-Win64
+ParentRecipe: com.github.1dustindavis.download.VSCode-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: VSCodeWin64
+    display_name: Visual Studio Code
+    description: Edit, run and debug code
+    check:
+      file:
+        - path: 'C:\Program Files\Microsoft VS Code\Code.exe'
+    installer:
+      type: exe
+      arguments: [/VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART, /MERGETASKS=!runcode]
+Process:
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%installer_sha256%"
+      gorilla_version: "%version%"
+      gorilla_uninstall_script: |
+        $ErrorActionPreference = 'Stop'
+        $uninstaller = Join-Path $env:ProgramW6432 'Microsoft VS Code\unins000.exe'
+        $process = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+        exit $process.ExitCode
