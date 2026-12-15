@@ -28,7 +28,10 @@ For Firefox, Chrome and VLC, install [osslsigncode](https://github.com/mtrojnar/
 (tested with 2.16) with a working CA bundle. On macOS you can use
 `brew install osslsigncode`.
 
-Download [Gorilla](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.0)
+**Chrome and 7-Zip uninstallation requires Gorilla 2.31.3 or newer**
+on both the catalog builder and Windows clients. Older builders drop MSI codes.
+
+Download [Gorilla](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.3)
 for your runner and verify the published checksum. On macOS and Linux, put
 `gorilla-admin` on your PATH. On Windows, set `GORILLA_ADMIN` in the
 `MakeCatalogs.gorilla` override to the full path to `gorilla.exe`.
@@ -48,7 +51,7 @@ Add the parent repo for each application you need.
 | Recipe | Parent repo | Additional requirements |
 | --- | --- | --- |
 | Firefox-Win64.gorilla | [autopkg/jgstew-recipes](https://github.com/autopkg/jgstew-recipes) | The inherited BigFix steps require `bigfix-prefetch` and `generate-bes-from-template` in AutoPkg's Python environment. |
-| ChromeEnterprise-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | The parent version extractor invokes 7-Zip at `/opt/homebrew/bin/7z` on Apple silicon or `/usr/local/bin/7z` on Intel. See [the upstream fix for custom paths](https://github.com/autopkg/hansen-m-recipes/pull/316). |
+| ChromeEnterprise-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | Install 7-Zip. To use a custom path, set `sevenzip_path` in your override (for example, `/usr/bin/7zz`). |
 | 7-Zip-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | Access to the GitHub release asset API for the MSI checksum. |
 | VLC-Win64.gorilla | [autopkg/hansen-m-recipes](https://github.com/autopkg/hansen-m-recipes) | `osslsigncode` for the VideoLAN signature. |
 | VSCode-Win64.gorilla | Included here | Uses the stable system installer for all users. |
@@ -171,10 +174,10 @@ a new fingerprint from a failed check.
   The importer sets the catalog, version, installer location and SHA-256.
   Pass `gorilla_version: "%version%"` in the processor step to use the
   upstream version. See the application recipes for examples.
-- Gorilla supplies silent MSI flags. Chrome and 7-Zip look up the installed
-  machine-wide MSI product code for removal. If the 64-bit uninstall registry
-  has no matching MSI or more than one, the script stops. This lets you remove
-  an older installation after the catalog advances.
+- Chrome and 7-Zip use MSI upgrade codes to remove older versions too.
+  Gorilla requires exactly one matching machine-wide installation. Chrome's
+  code covers x86, x64 and ARM64. To target a specific MSI, replace
+  `upgrade_code` with its `product_code` in `GORILLA_PKGINFO.uninstaller`.
 - VS Code uses `/NOCLOSEAPPLICATIONS` during setup. If files are in use,
   close VS Code and retry the upgrade.
 - Firefox uses the full EXE's `/S` install flag. The recipe supplies
@@ -183,19 +186,20 @@ a new fingerprint from a failed check.
   from the default 64-bit installation directory. VLC and VS Code also use
   scripts to run their installed uninstallers in the default Program Files
   directories. The importer stages each script and records its SHA-256.
-  A site-provided `uninstaller` dictionary takes precedence. Supply its type, existing repository path and hash.
+  A site-provided `uninstaller` takes precedence over the script. For a
+  file-based uninstaller, supply its type, repository path and hash.
 
 ## Repeated and interrupted imports
 
 Existing records are matched by item, catalog and numeric version, including
 equivalent versions like `1.10` and `1.10.0`. Unchanged imports preserve local
 edits. Edit existing package-info deliberately and rebuild for metadata-only
-changes. Keep future defaults in the override. If an old Chrome or 7-Zip
-override includes `uninstaller: {type: msi}`, remove that entry to use the
-new script on future imports. Existing records keep their original uninstaller.
+changes. Keep future defaults in the override. For existing Chrome or 7-Zip
+overrides, copy the recipe's `uninstaller` block into `GORILLA_PKGINFO` to
+use native MSI removal on future imports. Existing records stay unchanged.
 A different payload at the same version or a downgrade requires review.
-Repeat imports check the recorded
-installer and uninstaller hashes and stop if either file is missing or changed.
+Repeat imports verify the installer and any file-based uninstaller against
+their recorded hashes.
 
 The importer publishes complete files individually, assets first. If interrupted,
 inspect the staging copy and rerun with the same inputs to reuse matching

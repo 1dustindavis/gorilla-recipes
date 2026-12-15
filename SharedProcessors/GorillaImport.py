@@ -92,6 +92,18 @@ def string_list(values, field):
 
 
 def verify_uninstaller(root, remover):
+    for field in ("product_code", "upgrade_code"):
+        if field in remover:
+            if (
+                remover["type"] != "msi"
+                or set(remover) != {"type", field}
+                or not re.fullmatch(
+                    r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}",
+                    remover[field],
+                )
+            ):
+                raise ProcessorError(f"Invalid MSI uninstaller with {field}")
+            return
     asset = repository_path(root, remover["location"])
     if not asset.is_file() or digest(asset) != remover["hash"]:
         raise ProcessorError(f"Missing or damaged uninstaller: {asset}")

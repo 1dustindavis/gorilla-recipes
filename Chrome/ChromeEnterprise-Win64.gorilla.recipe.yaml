@@ -15,6 +15,9 @@ Input:
         name: Google Chrome
     installer:
       type: msi
+    uninstaller:
+      type: msi
+      upgrade_code: "{C1DFDF69-5945-32F2-A35E-EE94C99C7CF4}"
 Process:
   - Processor: com.github.1dustindavis.gorilla.SharedProcessors/AuthenticodeVerify
     Arguments:
@@ -23,14 +26,3 @@ Process:
     Arguments:
       GORILLA_APPROVED_SHA256: "%verified_sha256%"
       gorilla_version: "%version%"
-      gorilla_uninstall_script: |
-        $ErrorActionPreference = 'Stop'
-        $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
-        $products = @(Get-ItemProperty -Path $key | Where-Object {
-            $_.WindowsInstaller -eq 1 -and $_.Publisher -eq 'Google LLC' -and
-            $_.DisplayName -eq 'Google Chrome'
-        })
-        if ($products.Count -ne 1) { throw 'Expected one registered Google Chrome MSI' }
-        $code = [guid]::ParseExact($products[0].PSChildName, 'B').ToString('B')
-        $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/x $code /qn /norestart" -Wait -PassThru
-        exit $process.ExitCode

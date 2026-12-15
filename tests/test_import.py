@@ -76,75 +76,35 @@ class ImportTests(unittest.TestCase):
             with self.assertRaises(ProcessorError):
                 search.re_search(json.dumps(invalid))
 
-    @unittest.skipUnless(os.name == "nt", "Requires Windows PowerShell")
-    def test_installed_msi_removal(self):
-        # Run the recipe scripts against older registrations without installing software.
-        for folder, name, publisher, code in (
-            (
-                "7-Zip",
-                "7-Zip 26.05 (x64 edition)",
-                "Igor Pavlov",
-                "{23170F69-40C1-2702-2605-000001000000}",
-            ),
-            (
-                "Chrome",
-                "Google Chrome",
-                "Google LLC",
-                "{B3DB5E18-7FDA-3432-9931-2E60D41BD242}",
-            ),
+    def test_msi_product_code_override(self):
+        self.load_recipe("Chrome", "msi")
+        remover = {
+            "type": "msi",
+            "product_code": "{7FC31B21-4F4E-39CB-ACE0-1E4E75460E5E}",
+        }
+        self.env["GORILLA_PKGINFO"]["uninstaller"] = remover
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        record = yaml.safe_load(next(self.info.rglob("*.yaml")).read_bytes())
+        self.assertEqual(record["uninstaller"], remover)
+        self.assertFalse(list(self.root.rglob("*.ps1")))
+
+    def test_invalid_msi_codes(self):
+        self.load_recipe("7-Zip", "msi")
+        info = self.env["GORILLA_PKGINFO"]
+        remover = info["uninstaller"]
+        for change in (
+            {"type": "exe"},
+            {"upgrade_code": "bad"},
+            {"product_code": remover["upgrade_code"]},
+            {"location": "remove.msi"},
+            {"arguments": ["/qn"]},
         ):
-            self.load_recipe(folder, "msi")
-            script = self.root / "remove.ps1"
-            stub = r"""
-$entry = [pscustomobject]@{
-    WindowsInstaller=1; DisplayName=$env:APP_NAME
-    Publisher=$env:VENDOR; PSChildName=$env:PRODUCT_CODE
-}
-function Get-ItemProperty($Path) {
-    if ($Path -ne 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*') { throw 'Wrong registry path' }
-    $entry
-    if ($env:DUPLICATE -eq 'yes') { $entry }
-}
-function Start-Process($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru) {
-    if ($FilePath -ne "$env:SystemRoot\System32\msiexec.exe" -or
-        $ArgumentList -ne "/x $env:PRODUCT_CODE /qn /norestart" -or
-        !$Wait -or !$PassThru) { throw 'Wrong uninstall command' }
-    [pscustomobject]@{ExitCode=42}
-}
-"""
-            script.write_text(stub + self.env["gorilla_uninstall_script"])
-            env = dict(
-                os.environ,
-                APP_NAME=name,
-                VENDOR=publisher,
-                PRODUCT_CODE=code,
-                DUPLICATE="no",
-            )
-            for override in (
-                {},
-                {"DUPLICATE": "yes"},
-                {"APP_NAME": name + " Beta"},
-                {"PRODUCT_CODE": "invalid"},
-            ):
-                with self.subTest(folder=folder, override=override):
-                    result = subprocess.run(
-                        [
-                            "powershell.exe",
-                            "-NoProfile",
-                            "-NonInteractive",
-                            "-ExecutionPolicy",
-                            "Bypass",
-                            "-File",
-                            str(script),
-                        ],
-                        env=dict(env, **override),
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    self.assertEqual(
-                        result.returncode, 1 if override else 42, result.stderr
-                    )
+            with self.subTest(change=change):
+                info["uninstaller"] = {**remover, **change}
+                with self.assertRaisesRegex(ProcessorError, "Invalid MSI uninstaller"):
+                    self.stage()
+        self.assertFalse(list(self.info.rglob("*.yaml")))
 
     def test_verified_snapshot(self):
         def verify(args, **kwargs):
@@ -358,8 +318,17 @@ function Start-Process($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThr
         )
         for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
             self.assertEqual(catalog[name]["check"]["file"][0]["version"], "1.10")
-        for item in catalog.values():
-            remover = item["uninstaller"]
+        for name, code in (
+            ("GoogleChromeWin64", "{C1DFDF69-5945-32F2-A35E-EE94C99C7CF4}"),
+            ("7ZipWin64", "{23170F69-40C1-2702-0000-000004000000}"),
+        ):
+            remover = catalog[name]["uninstaller"]
+            self.assertEqual(remover["type"], "msi")
+            self.assertEqual(remover["upgrade_code"], code)
+            self.assertFalse(remover.get("location"))
+            self.assertFalse(remover.get("hash"))
+        for name in ("FirefoxWin64", "VLCWin64", "VSCodeWin64"):
+            remover = catalog[name]["uninstaller"]
             self.assertEqual(remover["type"], "ps1")
             script = self.root / remover["location"]
             self.assertEqual(
