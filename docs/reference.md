@@ -23,9 +23,15 @@ last in the same runlist.
 
 ## Recipe notes
 
+- 1Password uses the latest x64 machine-wide MSI listed in
+  [WinGet](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/AgileBits/1Password).
+  This can lag the vendor release. The version comparison processor needs
+  `looseversion` in AutoPkg's Python environment. WinGet itself isn't required.
 - Chrome's `sevenzip_path` can point to an executable such as `/usr/bin/7zz`.
 - Git's parent downloader uses Python's `certifi` CA bundle.
 - Node.js follows the latest LTS major. PowerShell tracks the 7.6 LTS MSI line.
+- Tailscale installs the client without signing in or joining a tailnet.
+- WinSCP uses the vendor's 32-bit MSI on 64-bit Windows.
 - Zoom resolves the download URL first and caches each release separately.
 - VS Code uses the stable system installer for all users.
 - Slack checks the provisioned x64 MSIX package.
@@ -36,6 +42,9 @@ last in the same runlist.
 GitHub release asset. Node.js checks the x64 MSI against the release's
 `SHASUMS256.txt`. VS Code uses the SHA-256 from
 [Microsoft's update feed](https://update.code.visualstudio.com/api/update/win32-x64/stable/latest).
+PuTTY checks the 64-bit MSI against the project's `sha256sums` file.
+Tailscale checks the versioned AMD64 MSI against its `.sha256` file.
+1Password checks the MSI against the WinGet community manifest.
 These imports trust the release metadata served over HTTPS. They stop if the
 digest is missing or mismatched and don't verify a publisher certificate.
 
@@ -44,7 +53,8 @@ digest is missing or mismatched and don't verify a publisher certificate.
 `AuthenticodeVerify` verifies a private copy and compares the signer's
 certificate against the SHA-256 fingerprint in the reviewed recipe.
 `GorillaImport` checks the resulting file digest again before staging.
-The recipes use osslsigncode (tested with 2.16) and pin Mozilla, Google, VideoLAN, Zoom and Slack signing certificates.
+The recipes use osslsigncode (tested with 2.16) and pin the
+signing certificates for Chrome, Firefox, Slack, SumatraPDF, VLC, WinSCP and Zoom.
 Verification uses the runner's osslsigncode trust configuration. Missing tools,
 an invalid signature or an unexpected certificate stop the import.
 
@@ -74,7 +84,7 @@ a new fingerprint from a failed check.
   The importer sets the catalog, version, installer location and SHA-256.
   Pass `gorilla_version: "%version%"` in the processor step to use the
   upstream version. See the application recipes for examples.
-- Chrome, 7-Zip, Zoom, Node.js and PowerShell use MSI upgrade codes.
+- The MSI recipes use upgrade codes for removal.
   Gorilla requires exactly one matching machine-wide installation. Chrome's
   code covers x86, x64 and ARM64. To target a specific MSI, replace
   `upgrade_code` with its `product_code` in `GORILLA_PKGINFO.uninstaller`.
@@ -85,7 +95,7 @@ a new fingerprint from a failed check.
 - Firefox uses the full EXE's `/S` install flag. The recipe supplies
   a short PowerShell script that runs the installed
   [Firefox helper with /S](https://support.mozilla.org/en-US/kb/silently-install-uninstall-firefox-enterprise)
-  from the default 64-bit installation directory. VLC, VS Code, Git and Notepad++ also use
+  from the default 64-bit installation directory. VLC, VS Code, Git, SumatraPDF and Notepad++ also use
   scripts to run their installed uninstallers in the default Program Files
   directories. The importer stages each script and records its SHA-256.
   A site-provided `uninstaller` takes precedence over the script. For a

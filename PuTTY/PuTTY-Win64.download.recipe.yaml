@@ -1,0 +1,15 @@
+Description: Download PuTTY for 64-bit Windows.
+Identifier: com.github.1dustindavis.download.PuTTY-Win64
+MinimumVersion: "3.0"
+Input:
+  NAME: PuTTY
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://the.earth.li/~sgtatham/putty/latest/sha256sums
+      re_pattern: '(?m)^(?P<asset_sha256>[0-9a-fA-F]{64})[ \t]+w64/putty-64bit-(?P<version>\d+\.\d+)-installer\.msi\r?$'
+  - Processor: URLDownloader
+    Arguments:
+      url: https://the.earth.li/~sgtatham/putty/%version%/w64/putty-64bit-%version%-installer.msi
+      filename: "%NAME%-%version%.msi"
+  - Processor: EndOfCheckPhase

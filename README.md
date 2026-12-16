@@ -50,6 +50,7 @@ Use `autopkg repo-add` with the linked repository URL where listed.
 
 | Recipe | Additional recipe repo | Extra tools |
 | --- | --- | --- |
+| 1Password-Win64.gorilla | [jgstew-recipes][jgstew] | Python `looseversion` |
 | 7-Zip-Win64.gorilla | [hansen-m-recipes][hansen] | — |
 | ChromeEnterprise-Win64.gorilla | [hansen-m-recipes][hansen] | 7-Zip, osslsigncode |
 | Firefox-Win64.gorilla | — | osslsigncode |
@@ -57,9 +58,13 @@ Use `autopkg repo-add` with the linked repository URL where listed.
 | NodeJS-Win64.gorilla | — | — |
 | NotepadPlusPlus-Win64.gorilla | [hansen-m-recipes][hansen] | — |
 | PowerShell-Win64.gorilla | — | — |
+| PuTTY-Win64.gorilla | — | — |
 | Slack-Win64.gorilla | — | osslsigncode |
+| SumatraPDF-Win64.gorilla | — | osslsigncode |
+| Tailscale-Win64.gorilla | — | — |
 | VLC-Win64.gorilla | [hansen-m-recipes][hansen] | osslsigncode |
 | VSCode-Win64.gorilla | — | — |
+| WinSCP-Win64.gorilla | — | osslsigncode |
 | Zoom-Win64.gorilla | — | osslsigncode |
 
 [hansen]: https://github.com/autopkg/hansen-m-recipes

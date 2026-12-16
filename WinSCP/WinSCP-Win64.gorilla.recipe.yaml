@@ -1,0 +1,28 @@
+Description: Stage WinSCP for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.WinSCP-Win64
+ParentRecipe: com.github.1dustindavis.download.WinSCP-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  OSSLSIGNCODE: osslsigncode
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: WinSCPWin64
+    display_name: WinSCP
+    description: SFTP and SCP file transfer client
+    check:
+      registry:
+        name: WinSCP
+    installer:
+      type: msi
+    uninstaller:
+      type: msi
+      upgrade_code: "{029F9450-CFEF-4408-A2BB-B69ECE29EB18}"
+Process:
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/AuthenticodeVerify
+    Arguments:
+      signer_sha256: "1B86DFA6F1F0493B7EE4D6CBD4C390C7526ADBA847E612F703FF39046DE71935"
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%verified_sha256%"
+      gorilla_version: "%version%"

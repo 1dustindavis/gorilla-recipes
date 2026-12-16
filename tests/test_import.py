@@ -132,6 +132,65 @@ class ImportTests(unittest.TestCase):
         self.assertNotRegex("PowerShell-7.6.11-win-arm64.msi", pattern)
         self.assertNotRegex("PowerShell-7.7.0-win-x64.msi", pattern)
 
+    def test_windows_installers(self):
+        def matcher(folder, step=0):
+            path = next((ROOT / folder).glob("*.download.recipe.yaml"))
+            return URLTextSearcher(
+                yaml.safe_load(path.read_bytes())["Process"][step]["Arguments"]
+            )
+
+        digest = "a" * 64
+        putty = matcher("PuTTY")
+        _, fields = putty.re_search(
+            f"{'b' * 64}  wa64/putty-arm64-0.85-installer.msi\n"
+            f"{digest}  w64/putty-64bit-0.85-installer.msi\n"
+        )
+        self.assertEqual(fields, {"version": "0.85", "asset_sha256": digest})
+        for app, version, target, other in (
+            (
+                "Tailscale",
+                "1.106.6",
+                "tailscale-setup-1.106.6-amd64.msi",
+                "tailscale-setup-1.106.6-arm64.msi",
+            ),
+            (
+                "WinSCP",
+                "6.7.2",
+                "/download/WinSCP-6.7.2.msi/download",
+                "/download/WinSCP-6.7.2-Setup.exe/download",
+            ),
+            (
+                "SumatraPDF",
+                "3.6.1",
+                "/dl/rel/3.6.1/SumatraPDF-3.6.1-64-install.exe",
+                "/dl/rel/3.6.1/SumatraPDF-3.6.1-arm64-install.exe",
+            ),
+        ):
+            with self.subTest(app=app):
+                search = matcher(app)
+                _, fields = search.re_search(f'href="{target}"')
+                self.assertEqual(fields["version"], version)
+                with self.assertRaises(ProcessorError):
+                    search.re_search(f'href="{other}"')
+
+        search = matcher("1Password", 2)
+        url = "https://c.1password.com/dist/1P/win8/1PasswordSetup-8.12.48.msi"
+        msi = (
+            "- Architecture: x64\n  InstallerType: msi\n  Scope: machine\n"
+            f"  InstallerUrl: {url}\n  InstallerSha256: {digest}\n"
+        )
+        _, fields = search.re_search(msi)
+        self.assertEqual(fields["version"], "8.12.48")
+        self.assertEqual(fields["installer_url"], url)
+        self.assertEqual(fields["asset_sha256"], digest)
+        for invalid in (
+            msi.replace("x64", "arm64"),
+            msi.replace(".msi", ".msixbundle"),
+            msi.replace(digest, "bad"),
+        ):
+            with self.assertRaises(ProcessorError):
+                search.re_search(invalid)
+
     def test_git_versions(self):
         steps = yaml.safe_load(
             (ROOT / "Git/Git-Win64.gorilla.recipe.yaml").read_bytes()
@@ -450,6 +509,11 @@ class ImportTests(unittest.TestCase):
         self.env["gorilla_version"] = "2.0"
         self.stage()
         for folder, extension in (
+            ("1Password", "msi"),
+            ("PuTTY", "msi"),
+            ("Tailscale", "msi"),
+            ("WinSCP", "msi"),
+            ("SumatraPDF", "exe"),
             ("Chrome", "msi"),
             ("7-Zip", "msi"),
             ("VLC", "exe"),
@@ -480,6 +544,10 @@ class ImportTests(unittest.TestCase):
         for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
             self.assertEqual(catalog[name]["check"]["file"][0]["version"], "1.10")
         for name, code in (
+            ("1PasswordWin64", "{04B64D44-52BF-41A6-85BA-CDBA63AEB44D}"),
+            ("PuTTYWin64", "{C9EAA861-2B72-4FAF-9FEE-EEB1AD5FD15E}"),
+            ("TailscaleWin64", "{C8F0A9CE-39DE-47FE-93B4-F33AC23790B5}"),
+            ("WinSCPWin64", "{029F9450-CFEF-4408-A2BB-B69ECE29EB18}"),
             ("GoogleChromeWin64", "{C1DFDF69-5945-32F2-A35E-EE94C99C7CF4}"),
             ("7ZipWin64", "{23170F69-40C1-2702-0000-000004000000}"),
             ("NodeJSWin64", "{47C07A3A-42EF-4213-A85D-8F5A59077C28}"),
@@ -497,6 +565,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(slack["uninstaller"]["type"], "msix")
         for name in (
             "FirefoxWin64",
+            "SumatraPDFWin64",
             "VLCWin64",
             "VSCodeWin64",
             "GitWin64",
