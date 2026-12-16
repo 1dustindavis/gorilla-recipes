@@ -35,7 +35,9 @@ class ImportTests(unittest.TestCase):
 
     def load_recipe(self, folder, extension):
         recipe = next((ROOT / folder).glob("*.gorilla.recipe.yaml"))
-        data = yaml.safe_load(recipe.read_bytes())
+        self.load_fixture(yaml.safe_load(recipe.read_bytes()), extension)
+
+    def load_fixture(self, data, extension):
         self.env = data["Input"]
         self.env.update(data["Process"][-1]["Arguments"])
         self.env.update(data["Process"][0]["Arguments"])
@@ -565,35 +567,44 @@ function Start-Sleep { $script:waited++ }
         os.getenv("GORILLA_ADMIN"), "Set GORILLA_ADMIN to test a release"
     )
     def test_released_build(self):
-        self.stage()
-        self.env["gorilla_version"] = "2.0"
-        self.stage()
-        for folder, extension in (
-            ("1Password", "msi"),
-            ("PuTTY", "msi"),
-            ("Tailscale", "msi"),
-            ("WinSCP", "msi"),
-            ("SumatraPDF", "exe"),
-            ("Chrome", "msi"),
-            ("7-Zip", "msi"),
-            ("VLC", "exe"),
-            ("VisualStudioCode", "exe"),
-            ("Git", "exe"),
-            ("NotepadPlusPlus", "exe"),
-            ("NodeJS", "msi"),
-            ("Zoom", "msi"),
-            ("PowerShell", "msi"),
-            ("Slack", "msix"),
-        ):
-            self.load_recipe(folder, extension)
-            self.assertTrue(self.stage())
-            self.assertFalse(self.stage())
+        msi_arguments = {}
+        for recipe in sorted(ROOT.glob("*/*.gorilla.recipe.yaml")):
+            data = yaml.safe_load(recipe.read_bytes())
+            info = data["Input"].get("GORILLA_PKGINFO")
+            if info is None:
+                continue
+            installer = info["installer"]
+            with self.subTest(recipe=recipe.name):
+                self.load_fixture(data, installer["type"])
+                if installer["type"] == "msi":
+                    msi_arguments[info["item_name"]] = list(
+                        installer.get("arguments", [])
+                    )
+                self.assertTrue(self.stage())
+                self.assertFalse(self.stage())
+                if info["item_name"] == "FirefoxWin64":
+                    self.env["gorilla_version"] = "2.0"
+                    self.assertTrue(self.stage())
         self.env["GORILLA_ADMIN"] = os.environ["GORILLA_ADMIN"]
         GorillaBuild(self.env).main()
         (self.root / ".gorilla-admin.lock").mkdir()
         with self.assertRaisesRegex(ProcessorError, "lock"):
             GorillaBuild(self.env).main()
         catalog = yaml.safe_load((self.root / "catalogs/alpha.yaml").read_bytes())
+        for name, args in msi_arguments.items():
+            with self.subTest(item=name):
+                self.assertEqual(
+                    catalog[name]["installer"].get("arguments") or [], args
+                )
+                # Gorilla quotes MSI values when it starts msiexec.
+                for arg in args:
+                    if "=" in arg and not arg.startswith(("/", "-")):
+                        key, value = arg.split("=", 1)
+                        self.assertRegex(key, r"^[A-Za-z_][A-Za-z0-9_.]*$")
+                        self.assertFalse(
+                            value.startswith('"') and value.endswith('"'),
+                            f"Pass the raw property value in {arg}",
+                        )
         self.assertEqual(catalog["FirefoxWin64"]["version"], "2.0")
         self.assertIn(
             "/NOCLOSEAPPLICATIONS", catalog["VSCodeWin64"]["installer"]["arguments"]
