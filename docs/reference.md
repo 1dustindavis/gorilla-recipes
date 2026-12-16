@@ -31,7 +31,11 @@ last in the same runlist.
 - Git's parent downloader uses Python's `certifi` CA bundle.
 - Node.js follows the latest LTS major. PowerShell tracks the 7.6 LTS MSI line.
 - Tailscale installs the client without signing in or joining a tailnet.
-- WinSCP uses the vendor's 32-bit MSI on 64-bit Windows.
+- WinSCP installs the 32-bit MSI in `C:\Program Files (x86)\WinSCP MSI` so
+  detection and removal target that installation. Remove any standalone
+  EXE installation before deploying the MSI. The recipe stops if it finds
+  a machine-wide EXE registration. For an existing MSI in another directory,
+  set the check path and `INSTALLDIR` in your override to match.
 - Zoom resolves the download URL first and caches each release separately.
 - VS Code uses the stable system installer for all users.
 - Slack checks the provisioned x64 MSIX package.

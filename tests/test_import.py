@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -190,6 +191,65 @@ class ImportTests(unittest.TestCase):
         ):
             with self.assertRaises(ProcessorError):
                 search.re_search(invalid)
+
+    @unittest.skipUnless(
+        shutil.which("powershell") or shutil.which("pwsh"), "Requires PowerShell"
+    )
+    def test_windows_recipe_scripts(self):
+        def run(script, stubs, expected):
+            path = self.root / "test.ps1"
+            path.write_text(stubs + "\n" + script)
+            result = subprocess.run(
+                [
+                    shutil.which("powershell") or shutil.which("pwsh"),
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    path,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(result.returncode, expected, result.stderr)
+            return result.stderr
+
+        self.load_recipe("WinSCP", "msi")
+        info = self.env["GORILLA_PKGINFO"]
+        path = info["check"]["file"][0]["path"]
+        self.assertEqual(path, r"C:\Program Files (x86)\WinSCP MSI\WinSCP.exe")
+        self.assertEqual(
+            info["installer"]["arguments"], ["INSTALLDIR=" + path.rsplit("\\", 1)[0]]
+        )
+        script = info["preinstall_script"]
+        run(script, "function Test-Path { $false }", 0)
+        for root in (r"HKLM:\SOFTWARE", r"HKLM:\SOFTWARE\WOW6432Node"):
+            key = root + r"\Microsoft\Windows\CurrentVersion\Uninstall\winscp3_is1"
+            stub = (
+                "function Test-Path { param($LiteralPath) $LiteralPath -eq '"
+                + key
+                + "' }"
+            )
+            self.assertIn("standalone", run(script, stub, 1))
+
+        self.load_recipe("SumatraPDF", "exe")
+        script = self.env["gorilla_uninstall_script"]
+        stubs = """
+$env:ProgramW6432 = $PSScriptRoot
+function Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+function Start-Sleep { $script:waited++ }
+"""
+        run(script, stubs + "function Test-Path { $script:waited -lt 2 }", 0)
+        self.assertIn(
+            "still installed", run(script, stubs + "function Test-Path { $true }", 1)
+        )
+        run(
+            script,
+            stubs + "function Start-Process { [pscustomobject]@{ ExitCode = 7 } }",
+            7,
+        )
 
     def test_git_versions(self):
         steps = yaml.safe_load(

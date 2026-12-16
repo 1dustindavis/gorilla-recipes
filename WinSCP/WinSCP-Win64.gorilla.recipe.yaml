@@ -11,10 +11,19 @@ Input:
     display_name: WinSCP
     description: SFTP and SCP file transfer client
     check:
-      registry:
-        name: WinSCP
+      file:
+        - path: 'C:\Program Files (x86)\WinSCP MSI\WinSCP.exe'
+    preinstall_script: |
+      $ErrorActionPreference = 'Stop'
+      $key = 'Microsoft\Windows\CurrentVersion\Uninstall\winscp3_is1'
+      foreach ($root in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node') {
+          if (Test-Path -LiteralPath "$root\$key") {
+              throw 'Uninstall the standalone WinSCP EXE before installing the MSI.'
+          }
+      }
     installer:
       type: msi
+      arguments: ['INSTALLDIR=C:\Program Files (x86)\WinSCP MSI']
     uninstaller:
       type: msi
       upgrade_code: "{029F9450-CFEF-4408-A2BB-B69ECE29EB18}"
