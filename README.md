@@ -16,7 +16,8 @@ its downloader and needs no extra tools beyond AutoPkg and Gorilla.
    your runner and verify its checksum. Put `gorilla-admin` on your PATH.
    On Windows, set `GORILLA_ADMIN` in the build override to the full path
    to `gorilla.exe`. MSI removal by upgrade code requires **Gorilla 2.31.3
-   or newer** on the builder and clients.
+   or newer** on the builder and clients. WinSCP requires **Gorilla 2.31.9
+   or newer** on Windows clients.
 2. Use a private staging directory on a local filesystem that supports hard
    links. **Building replaces the entire `catalogs/` directory.** Back up
    hand-written catalogs and migrate them to `packages-info/` first.

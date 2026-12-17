@@ -612,6 +612,13 @@ function Start-Sleep { $script:waited++ }
         self.assertEqual(
             catalog["GoogleChromeWin64"]["check"]["registry"]["version"], "1.10"
         )
+        # A registry substring check would also match 1Password CLI.
+        desktop = catalog["1PasswordWin64"]["check"]
+        self.assertFalse(desktop.get("registry", {}).get("name"))
+        self.assertEqual(
+            desktop["file"][0]["path"], r"C:\Program Files\1Password\app\8\1Password.exe"
+        )
+        self.assertEqual(desktop["file"][0]["version"], "1.10")
         for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
             self.assertEqual(catalog[name]["check"]["file"][0]["version"], "1.10")
         for name, code in (

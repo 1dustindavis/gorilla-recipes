@@ -31,8 +31,9 @@ last in the same runlist.
 - Git's parent downloader uses Python's `certifi` CA bundle.
 - Node.js follows the latest LTS major. PowerShell tracks the 7.6 LTS MSI line.
 - Tailscale installs the client without signing in or joining a tailnet.
-- WinSCP requires the [MSI quoting fix](https://github.com/1dustindavis/gorilla/pull/307)
-  on Windows clients. It installs the 32-bit MSI in `C:\Program Files (x86)\WinSCP MSI` so
+- WinSCP requires **Gorilla 2.31.9 or newer** on Windows clients for
+  [MSI argument quoting](https://github.com/1dustindavis/gorilla/pull/307).
+  It installs the 32-bit MSI in `C:\Program Files (x86)\WinSCP MSI` so
   detection and removal target that installation. Remove any standalone
   EXE installation before deploying the MSI. The recipe stops if it finds
   a machine-wide EXE registration. For an existing MSI in another directory,
