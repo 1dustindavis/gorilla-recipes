@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -34,7 +35,9 @@ class ImportTests(unittest.TestCase):
 
     def load_recipe(self, folder, extension):
         recipe = next((ROOT / folder).glob("*.gorilla.recipe.yaml"))
-        data = yaml.safe_load(recipe.read_bytes())
+        self.load_fixture(yaml.safe_load(recipe.read_bytes()), extension)
+
+    def load_fixture(self, data, extension):
         self.env = data["Input"]
         self.env.update(data["Process"][-1]["Arguments"])
         self.env.update(data["Process"][0]["Arguments"])
@@ -131,6 +134,124 @@ class ImportTests(unittest.TestCase):
         self.assertRegex("PowerShell-7.6.11-win-x64.msi", pattern)
         self.assertNotRegex("PowerShell-7.6.11-win-arm64.msi", pattern)
         self.assertNotRegex("PowerShell-7.7.0-win-x64.msi", pattern)
+
+    def test_windows_installers(self):
+        def matcher(folder, step=0):
+            path = next((ROOT / folder).glob("*.download.recipe.yaml"))
+            return URLTextSearcher(
+                yaml.safe_load(path.read_bytes())["Process"][step]["Arguments"]
+            )
+
+        digest = "a" * 64
+        putty = matcher("PuTTY")
+        _, fields = putty.re_search(
+            f"{'b' * 64}  wa64/putty-arm64-0.85-installer.msi\n"
+            f"{digest}  w64/putty-64bit-0.85-installer.msi\n"
+        )
+        self.assertEqual(fields, {"version": "0.85", "asset_sha256": digest})
+        for app, version, target, other in (
+            (
+                "Tailscale",
+                "1.106.6",
+                "tailscale-setup-1.106.6-amd64.msi",
+                "tailscale-setup-1.106.6-arm64.msi",
+            ),
+            (
+                "WinSCP",
+                "6.7.2",
+                "/download/WinSCP-6.7.2.msi/download",
+                "/download/WinSCP-6.7.2-Setup.exe/download",
+            ),
+            (
+                "SumatraPDF",
+                "3.6.1",
+                "/dl/rel/3.6.1/SumatraPDF-3.6.1-64-install.exe",
+                "/dl/rel/3.6.1/SumatraPDF-3.6.1-arm64-install.exe",
+            ),
+        ):
+            with self.subTest(app=app):
+                search = matcher(app)
+                _, fields = search.re_search(f'href="{target}"')
+                self.assertEqual(fields["version"], version)
+                with self.assertRaises(ProcessorError):
+                    search.re_search(f'href="{other}"')
+
+        search = matcher("1Password", 2)
+        url = "https://c.1password.com/dist/1P/win8/1PasswordSetup-8.12.48.msi"
+        msi = (
+            "- Architecture: x64\n  InstallerType: msi\n  Scope: machine\n"
+            f"  InstallerUrl: {url}\n  InstallerSha256: {digest}\n"
+        )
+        _, fields = search.re_search(msi)
+        self.assertEqual(fields["version"], "8.12.48")
+        self.assertEqual(fields["installer_url"], url)
+        self.assertEqual(fields["asset_sha256"], digest)
+        for invalid in (
+            msi.replace("x64", "arm64"),
+            msi.replace(".msi", ".msixbundle"),
+            msi.replace(digest, "bad"),
+        ):
+            with self.assertRaises(ProcessorError):
+                search.re_search(invalid)
+
+    @unittest.skipUnless(
+        shutil.which("powershell") or shutil.which("pwsh"), "Requires PowerShell"
+    )
+    def test_windows_recipe_scripts(self):
+        def run(script, stubs, expected):
+            path = self.root / "test.ps1"
+            path.write_text(stubs + "\n" + script)
+            result = subprocess.run(
+                [
+                    shutil.which("powershell") or shutil.which("pwsh"),
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    path,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(result.returncode, expected, result.stderr)
+            return result.stderr
+
+        self.load_recipe("WinSCP", "msi")
+        info = self.env["GORILLA_PKGINFO"]
+        path = info["check"]["file"][0]["path"]
+        self.assertEqual(path, r"C:\Program Files (x86)\WinSCP MSI\WinSCP.exe")
+        self.assertEqual(
+            info["installer"]["arguments"], ["INSTALLDIR=" + path.rsplit("\\", 1)[0]]
+        )
+        script = info["preinstall_script"]
+        run(script, "function Test-Path { $false }", 0)
+        for root in (r"HKLM:\SOFTWARE", r"HKLM:\SOFTWARE\WOW6432Node"):
+            key = root + r"\Microsoft\Windows\CurrentVersion\Uninstall\winscp3_is1"
+            stub = (
+                "function Test-Path { param($LiteralPath) $LiteralPath -eq '"
+                + key
+                + "' }"
+            )
+            self.assertIn("standalone", run(script, stub, 1))
+
+        self.load_recipe("SumatraPDF", "exe")
+        script = self.env["gorilla_uninstall_script"]
+        stubs = """
+$env:ProgramW6432 = $PSScriptRoot
+function Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+function Start-Sleep { $script:waited++ }
+"""
+        run(script, stubs + "function Test-Path { $script:waited -lt 2 }", 0)
+        self.assertIn(
+            "still installed", run(script, stubs + "function Test-Path { $true }", 1)
+        )
+        run(
+            script,
+            stubs + "function Start-Process { [pscustomobject]@{ ExitCode = 7 } }",
+            7,
+        )
 
     def test_git_versions(self):
         steps = yaml.safe_load(
@@ -446,30 +567,44 @@ class ImportTests(unittest.TestCase):
         os.getenv("GORILLA_ADMIN"), "Set GORILLA_ADMIN to test a release"
     )
     def test_released_build(self):
-        self.stage()
-        self.env["gorilla_version"] = "2.0"
-        self.stage()
-        for folder, extension in (
-            ("Chrome", "msi"),
-            ("7-Zip", "msi"),
-            ("VLC", "exe"),
-            ("VisualStudioCode", "exe"),
-            ("Git", "exe"),
-            ("NotepadPlusPlus", "exe"),
-            ("NodeJS", "msi"),
-            ("Zoom", "msi"),
-            ("PowerShell", "msi"),
-            ("Slack", "msix"),
-        ):
-            self.load_recipe(folder, extension)
-            self.assertTrue(self.stage())
-            self.assertFalse(self.stage())
+        msi_arguments = {}
+        for recipe in sorted(ROOT.glob("*/*.gorilla.recipe.yaml")):
+            data = yaml.safe_load(recipe.read_bytes())
+            info = data["Input"].get("GORILLA_PKGINFO")
+            if info is None:
+                continue
+            installer = info["installer"]
+            with self.subTest(recipe=recipe.name):
+                self.load_fixture(data, installer["type"])
+                if installer["type"] == "msi":
+                    msi_arguments[info["item_name"]] = list(
+                        installer.get("arguments", [])
+                    )
+                self.assertTrue(self.stage())
+                self.assertFalse(self.stage())
+                if info["item_name"] == "FirefoxWin64":
+                    self.env["gorilla_version"] = "2.0"
+                    self.assertTrue(self.stage())
         self.env["GORILLA_ADMIN"] = os.environ["GORILLA_ADMIN"]
         GorillaBuild(self.env).main()
         (self.root / ".gorilla-admin.lock").mkdir()
         with self.assertRaisesRegex(ProcessorError, "lock"):
             GorillaBuild(self.env).main()
         catalog = yaml.safe_load((self.root / "catalogs/alpha.yaml").read_bytes())
+        for name, args in msi_arguments.items():
+            with self.subTest(item=name):
+                self.assertEqual(
+                    catalog[name]["installer"].get("arguments") or [], args
+                )
+                # Gorilla quotes MSI values when it starts msiexec.
+                for arg in args:
+                    if "=" in arg and not arg.startswith(("/", "-")):
+                        key, value = arg.split("=", 1)
+                        self.assertRegex(key, r"^[A-Za-z_][A-Za-z0-9_.]*$")
+                        self.assertFalse(
+                            value.startswith('"') and value.endswith('"'),
+                            f"Pass the raw property value in {arg}",
+                        )
         self.assertEqual(catalog["FirefoxWin64"]["version"], "2.0")
         self.assertIn(
             "/NOCLOSEAPPLICATIONS", catalog["VSCodeWin64"]["installer"]["arguments"]
@@ -477,9 +612,20 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(
             catalog["GoogleChromeWin64"]["check"]["registry"]["version"], "1.10"
         )
+        # A registry substring check would also match 1Password CLI.
+        desktop = catalog["1PasswordWin64"]["check"]
+        self.assertFalse(desktop.get("registry", {}).get("name"))
+        self.assertEqual(
+            desktop["file"][0]["path"], r"C:\Program Files\1Password\app\8\1Password.exe"
+        )
+        self.assertEqual(desktop["file"][0]["version"], "1.10")
         for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
             self.assertEqual(catalog[name]["check"]["file"][0]["version"], "1.10")
         for name, code in (
+            ("1PasswordWin64", "{04B64D44-52BF-41A6-85BA-CDBA63AEB44D}"),
+            ("PuTTYWin64", "{C9EAA861-2B72-4FAF-9FEE-EEB1AD5FD15E}"),
+            ("TailscaleWin64", "{C8F0A9CE-39DE-47FE-93B4-F33AC23790B5}"),
+            ("WinSCPWin64", "{029F9450-CFEF-4408-A2BB-B69ECE29EB18}"),
             ("GoogleChromeWin64", "{C1DFDF69-5945-32F2-A35E-EE94C99C7CF4}"),
             ("7ZipWin64", "{23170F69-40C1-2702-0000-000004000000}"),
             ("NodeJSWin64", "{47C07A3A-42EF-4213-A85D-8F5A59077C28}"),
@@ -497,6 +643,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(slack["uninstaller"]["type"], "msix")
         for name in (
             "FirefoxWin64",
+            "SumatraPDFWin64",
             "VLCWin64",
             "VSCodeWin64",
             "GitWin64",

@@ -1,0 +1,37 @@
+Description: Stage SumatraPDF for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.SumatraPDF-Win64
+ParentRecipe: com.github.1dustindavis.download.SumatraPDF-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  OSSLSIGNCODE: osslsigncode
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: SumatraPDFWin64
+    display_name: SumatraPDF
+    description: Lightweight PDF and ebook reader
+    check:
+      file:
+        - path: 'C:\Program Files\SumatraPDF\SumatraPDF.exe'
+    installer:
+      type: exe
+      arguments: [-install, -silent, -all-users]
+Process:
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/AuthenticodeVerify
+    Arguments:
+      signer_sha256: "DCBDBF4ED6EF0A3CCAEBB68755822A4DD1115838154689011BEEA9A6FA7BDF5C"
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%verified_sha256%"
+      gorilla_version: "%version%"
+      gorilla_uninstall_script: |
+        $ErrorActionPreference = 'Stop'
+        $exe = Join-Path $env:ProgramW6432 'SumatraPDF\SumatraPDF.exe'
+        $process = Start-Process -FilePath $exe -ArgumentList '-uninstall -silent -all-users' -Wait -PassThru
+        if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+        # The launcher can exit successfully before the temporary uninstaller finishes.
+        for ($i = 0; $i -lt 30; $i++) {
+            if (-not (Test-Path -LiteralPath $exe)) { exit 0 }
+            Start-Sleep -Seconds 1
+        }
+        if (Test-Path -LiteralPath $exe) { throw 'SumatraPDF is still installed.' }

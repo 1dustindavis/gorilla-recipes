@@ -1,0 +1,15 @@
+Description: Download WinSCP for 64-bit Windows.
+Identifier: com.github.1dustindavis.download.WinSCP-Win64
+MinimumVersion: "3.0"
+Input:
+  NAME: WinSCP
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://winscp.net/eng/downloads.php
+      re_pattern: 'href="/download/WinSCP-(?P<version>\d+\.\d+(?:\.\d+)?)\.msi/download"'
+  - Processor: URLDownloader
+    Arguments:
+      url: https://winscp.net/download/WinSCP-%version%.msi/download
+      filename: "%NAME%-%version%.msi"
+  - Processor: EndOfCheckPhase

@@ -1,0 +1,15 @@
+Description: Download SumatraPDF for 64-bit Windows.
+Identifier: com.github.1dustindavis.download.SumatraPDF-Win64
+MinimumVersion: "3.0"
+Input:
+  NAME: SumatraPDF
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://www.sumatrapdfreader.org/download-free-pdf-viewer
+      re_pattern: 'href="/dl/rel/(?P<version>\d+\.\d+(?:\.\d+)?)/SumatraPDF-(?P=version)-64-install\.exe"'
+  - Processor: URLDownloader
+    Arguments:
+      url: https://www.sumatrapdfreader.org/dl/rel/%version%/SumatraPDF-%version%-64-install.exe
+      filename: "%NAME%-%version%.exe"
+  - Processor: EndOfCheckPhase

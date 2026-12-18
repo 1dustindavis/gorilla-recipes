@@ -1,0 +1,15 @@
+Description: Download Tailscale for 64-bit Windows.
+Identifier: com.github.1dustindavis.download.Tailscale-Win64
+MinimumVersion: "3.0"
+Input:
+  NAME: Tailscale
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://pkgs.tailscale.com/stable/
+      re_pattern: 'href="tailscale-setup-(?P<version>\d+\.\d+\.\d+)-amd64\.msi"'
+  - Processor: URLDownloader
+    Arguments:
+      url: https://pkgs.tailscale.com/stable/tailscale-setup-%version%-amd64.msi
+      filename: "%NAME%-%version%.msi"
+  - Processor: EndOfCheckPhase

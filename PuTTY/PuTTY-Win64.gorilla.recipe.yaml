@@ -1,0 +1,24 @@
+Description: Stage PuTTY for 64-bit Windows.
+Identifier: com.github.1dustindavis.gorilla.PuTTY-Win64
+ParentRecipe: com.github.1dustindavis.download.PuTTY-Win64
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  GORILLA_CATALOGS: [alpha]
+  GORILLA_PKGINFO:
+    item_name: PuTTYWin64
+    display_name: PuTTY
+    description: SSH and Telnet client
+    check:
+      file:
+        - path: 'C:\Program Files\PuTTY\putty.exe'
+    installer:
+      type: msi
+    uninstaller:
+      type: msi
+      upgrade_code: "{C9EAA861-2B72-4FAF-9FEE-EEB1AD5FD15E}"
+Process:
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%asset_sha256%"
+      gorilla_version: "%version%"
