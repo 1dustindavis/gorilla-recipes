@@ -13,7 +13,24 @@ from autopkglib import Processor, ProcessorError
 __all__ = ["PrepareOffice"]
 
 
-def configuration(xml, channel, automatic, version):
+# Microsoft Office Deployment Tool ExcludeApp IDs.
+APP_IDS = (
+    "Access",
+    "Excel",
+    "Groove",
+    "Lync",
+    "OneDrive",
+    "OneNote",
+    "Outlook",
+    "OutlookForWindows",
+    "PowerPoint",
+    "Publisher",
+    "Teams",
+    "Word",
+)
+
+
+def configuration(xml, channel, automatic, version, exclude_apps):
     if channel not in ("Current", "MonthlyEnterprise"):
         raise ProcessorError("Use Current or MonthlyEnterprise")
     if automatic not in ("TRUE", "FALSE"):
@@ -35,6 +52,18 @@ def configuration(xml, channel, automatic, version):
         or root.find("RemoveMSI") is not None
     ):
         raise ProcessorError("Expected one O365ProPlusRetail product without removal")
+    if not isinstance(exclude_apps, list) or any(
+        app not in APP_IDS for app in exclude_apps
+    ):
+        raise ProcessorError(
+            "OFFICE_EXCLUDE_APPS must be a list of IDs from " + ", ".join(APP_IDS)
+        )
+    product = products[0]
+    existing = {node.get("ID", "").lower() for node in product.findall("ExcludeApp")}
+    for app in APP_IDS:
+        if app in exclude_apps and app.lower() not in existing:
+            ET.SubElement(product, "ExcludeApp", ID=app)
+
     add = root.find("Add")
     add.set("Channel", channel)
     if automatic == "FALSE":
@@ -60,6 +89,10 @@ class PrepareOffice(Processor):
         "version": {"required": True, "description": "Office channel build."},
         "OFFICE_CHANNEL": {"required": True, "description": "Office update channel."},
         "OFFICE_AUTO_UPDATE": {"required": True, "description": "TRUE or FALSE."},
+        "OFFICE_EXCLUDE_APPS": {
+            "required": False,
+            "description": "Office app IDs to exclude from installation.",
+        },
         "OFFICE_CONFIGURATION_XML": {
             "required": True,
             "description": "Installation XML.",
@@ -81,6 +114,7 @@ class PrepareOffice(Processor):
             env["OFFICE_CHANNEL"],
             env["OFFICE_AUTO_UPDATE"],
             env["version"],
+            env.get("OFFICE_EXCLUDE_APPS", []),
         )
         sevenzip = env.get("sevenzip_path") or shutil.which("7zz") or "7z"
         # Extract only setup.exe from the exact bytes checked against WinGet.

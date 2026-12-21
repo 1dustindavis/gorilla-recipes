@@ -146,6 +146,32 @@ class ImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ProcessorError, "missing"):
             self.stage()
 
+    def test_office_exclusions(self):
+        self.load_recipe("Microsoft365", "exe")
+        self.env["OFFICE_EXCLUDE_APPS"] = ["Teams", "Access", "Teams"]
+        self.env["OFFICE_CONFIGURATION_XML"] = self.env[
+            "OFFICE_CONFIGURATION_XML"
+        ].replace(
+            "</Product>",
+            '<ExcludeApp ID="OneNote"/><ExcludeApp ID="Access"/></Product>',
+        )
+        self.prepare_office("FALSE")
+        files = self.env["gorilla_installer_files"]
+        install = ET.fromstring(files["install.xml"])
+        self.assertCountEqual(
+            [app.get("ID") for app in install.findall("Add/Product/ExcludeApp")],
+            ["OneNote", "Access", "Teams"],
+        )
+        self.assertNotIn("ExcludeApp", files["remove.xml"])
+
+    def test_office_invalid_exclusions(self):
+        for invalid in ("Teams", ["Teems"], [None]):
+            with self.subTest(invalid=invalid):
+                self.load_recipe("Microsoft365", "exe")
+                self.env["OFFICE_EXCLUDE_APPS"] = invalid
+                with self.assertRaisesRegex(ProcessorError, "OFFICE_EXCLUDE_APPS"):
+                    self.prepare_office()
+
     def test_office_invalid_inputs(self):
         self.load_recipe("Microsoft365", "exe")
         with self.assertRaisesRegex(ProcessorError, "OFFICE_AUTO_UPDATE"):
@@ -699,6 +725,7 @@ function Start-Sleep { $script:waited++ }
                 [ref["location"] for ref in exe["additional_files"]],
             )
         install = ET.parse(folder / "install.xml")
+        self.assertIsNone(install.find(".//ExcludeApp"))
         self.assertIsNone(install.find("Add").get("Version"))
         self.assertEqual(install.find("Updates").get("Enabled"), "TRUE")
         remove = ET.parse(folder / "remove.xml").find("Remove")

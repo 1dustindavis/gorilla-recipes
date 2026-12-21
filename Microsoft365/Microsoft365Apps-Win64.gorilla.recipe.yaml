@@ -7,6 +7,8 @@ Input:
   GORILLA_CATALOGS: [alpha]
   OFFICE_CHANNEL: Current
   OFFICE_AUTO_UPDATE: "TRUE"
+  # Example: OFFICE_EXCLUDE_APPS: [Access, OneNote, Teams]
+  OFFICE_EXCLUDE_APPS: []
   OFFICE_CONFIGURATION_XML: |
     <Configuration>
       <Add OfficeClientEdition="64">

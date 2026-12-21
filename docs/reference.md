@@ -24,9 +24,23 @@ last in the same runlist.
 ## Microsoft 365 Apps
 
 `Microsoft365Apps-Win64.gorilla` installs Microsoft 365 Apps for enterprise
-(64-bit, en-us, Current Channel) from Microsoft's CDN. Use Gorilla 2.31.9+
-on the builder and clients. Install the same AutoPkg dependencies as 1Password
-plus 7-Zip (`7zz` or `7z` on PATH, or set `sevenzip_path`).
+(64-bit, en-us, Current Channel) from Microsoft's CDN.
+
+- **AutoPkg runner:** AutoPkg 3.0+, [jgstew-recipes](https://github.com/autopkg/jgstew-recipes),
+  Python `looseversion` in AutoPkg's environment and 7-Zip (`7zz` or `7z` on
+  PATH, or set `sevenzip_path`).
+- **Catalog builder and Windows clients:** Gorilla 2.31.9 or newer.
+
+To exclude apps, set `OFFICE_EXCLUDE_APPS` in your recipe override before
+the first import. The default `[]` adds no exclusions.
+
+```yaml
+OFFICE_EXCLUDE_APPS: [Access, OneNote, Teams]
+```
+
+Use Microsoft's [ExcludeApp IDs](https://learn.microsoft.com/en-us/microsoft-365-apps/deploy/office-deployment-tool-configuration-options#excludeapp-element).
+The list adds to exclusions in `OFFICE_CONFIGURATION_XML`. When setup runs
+again, it can remove previously installed apps on the list.
 
 To let Gorilla control updates, set this string in your AutoPkg override
 before the first import:
@@ -55,8 +69,6 @@ SHA-256 before extracting only `setup.exe`. Gorilla stages it with hashed
 the same Office build, the import stops for review. Keep separate variants
 in separate staging repos or use distinct item names.
 
-To exclude apps, copy `OFFICE_CONFIGURATION_XML` into the override and
-add [ExcludeApp elements](https://learn.microsoft.com/en-us/microsoft-365-apps/deploy/office-deployment-tool-configuration-options#excludeapp-element).
 The recipe sets the channel, version and updates. Keep the enterprise
 product and en-us language for the supplied detection rule. Setup runs
 silently and accepts the license terms. Removal targets all languages of
