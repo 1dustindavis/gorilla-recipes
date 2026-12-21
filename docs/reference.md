@@ -21,6 +21,47 @@ before considering `--apply`. Cleanup never runs automatically.
 If you want a build even when some imports fail, put `MakeCatalogs.gorilla`
 last in the same runlist.
 
+## Microsoft 365 Apps
+
+`Microsoft365Apps-Win64.gorilla` installs Microsoft 365 Apps for enterprise
+(64-bit, en-us, Current Channel) from Microsoft's CDN. Use Gorilla 2.31.9+
+on the builder and clients. Install the same AutoPkg dependencies as 1Password
+plus 7-Zip (`7zz` or `7z` on PATH, or set `sevenzip_path`).
+
+To let Gorilla control updates, set this string in your AutoPkg override
+before the first import:
+
+```yaml
+OFFICE_AUTO_UPDATE: "FALSE"
+```
+
+- `"TRUE"` (default) lets Office update itself. Installation requests the latest
+  available build on the channel.
+- `"FALSE"` disables Office's automatic checks and pins setup to the catalog
+  build. Run AutoPkg regularly and promote tested builds while Microsoft
+  still serves them. Office policy can override this setting.
+
+Set `OFFICE_CHANNEL` to `Current` or `MonthlyEnterprise`. AutoPkg reads the
+[Office release feed](https://clients.config.office.net/releases/v1.0/OfficeReleases)
+and uses the channel build for both the package version and the registry check.
+Gorilla skips equal or newer installations. Use `Microsoft365AppsWin64` in
+`managed_installs` for new installs and upgrades or `managed_updates` for
+existing installations only. A settings change alone won't rerun setup.
+
+The downloader uses the [WinGet manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Microsoft/OfficeDeploymentTool)
+to locate Microsoft's deployment tool. `PrepareOffice` checks the wrapper's
+SHA-256 before extracting only `setup.exe`. Gorilla stages it with hashed
+`install.xml` and `remove.xml` files. If the tool or configuration changes at
+the same Office build, the import stops for review. Keep separate variants
+in separate staging repos or use distinct item names.
+
+To exclude apps, copy `OFFICE_CONFIGURATION_XML` into the override and
+add [ExcludeApp elements](https://learn.microsoft.com/en-us/microsoft-365-apps/deploy/office-deployment-tool-configuration-options#excludeapp-element).
+The recipe sets the channel, version and updates. Keep the enterprise
+product and en-us language for the supplied detection rule. Setup runs
+silently and accepts the license terms. Removal targets all languages of
+`O365ProPlusRetail` only. Test on a Windows pilot before deployment.
+
 ## Recipe notes
 
 - 1Password uses the latest x64 machine-wide MSI listed in

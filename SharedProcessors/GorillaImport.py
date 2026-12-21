@@ -207,6 +207,37 @@ def package_info(info, version, sha256):
     return info
 
 
+def installer_files(root, info, files):
+    """Keep text files next to the installer in a version-specific directory."""
+    if not isinstance(files, dict) or info["installer"]["type"] != "exe":
+        raise ProcessorError("Expected text files for an EXE installer")
+    directory = f"packages/{info['item_name']}/{info['version']}"
+    installer = info["installer"]
+    installer["location"] = f"{directory}/setup.exe"
+    refs = []
+    assets = {}
+    seen = {"setup.exe"}
+    for name, text in files.items():
+        if (
+            not isinstance(name, str)
+            or "/" in name
+            or name.lower() in seen
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
+            raise ProcessorError(f"Invalid installer file: {name}")
+        seen.add(name.lower())
+        location = f"{directory}/{name}"
+        path = repository_path(root, location)
+        data = text.encode("utf-8")
+        if path.exists() and (not path.is_file() or path.read_bytes() != data):
+            raise ProcessorError(f"Conflicting or damaged installer file: {path}")
+        assets[path] = data
+        refs.append({"location": location, "hash": hashlib.sha256(data).hexdigest()})
+    installer["additional_files"] = refs
+    return assets
+
+
 def pending_catalogs(root, info, catalogs):
     """Check every source record, including those outside our naming convention."""
     name = info["item_name"]
@@ -243,6 +274,18 @@ def pending_catalogs(root, info, catalogs):
             or digest(existing) != expected
         ):
             raise ProcessorError(f"Conflicting record or damaged installer: {path}")
+        if asset.get("additional_files") or info["installer"].get("additional_files"):
+            if (
+                asset["location"] != info["installer"]["location"]
+                or asset.get("additional_files")
+                != info["installer"].get("additional_files")
+                or old.get("uninstaller") != info.get("uninstaller")
+                or any(
+                    not repository_path(root, f["location"]).is_file()
+                    for f in asset["additional_files"]
+                )
+            ):
+                raise ProcessorError(f"Conflicting or missing installer files: {path}")
         remover = old.get("uninstaller")
         if (
             remover
@@ -269,6 +312,10 @@ class GorillaImport(Processor):
         },
         "GORILLA_CATALOGS": {"required": True, "description": "Target catalog names."},
         "GORILLA_PKGINFO": {"required": True, "description": "Gorilla item metadata."},
+        "gorilla_installer_files": {
+            "required": False,
+            "description": "Text files by filename to stage with an EXE.",
+        },
         "gorilla_uninstall_script": {
             "required": False,
             "description": "PowerShell removal script from the recipe.",
@@ -369,6 +416,30 @@ class GorillaImport(Processor):
             if installer["type"] == "msix":
                 stream.seek(0)
                 verify_msix(stream, info, self.env.get("msix_architecture"))
+        assets = {}
+        files = self.env.get("gorilla_installer_files")
+        if files is not None:
+            if self.env.get("gorilla_uninstall_script"):
+                raise ProcessorError("Use EXE removal arguments with companion files")
+            if not files:
+                raise ProcessorError("Expected nonempty installer files")
+            assets = installer_files(root, info, files)
+            # An EXE with removal arguments can use the same verified bundle.
+            remover = info.get("uninstaller", {})
+            if remover:
+                if (
+                    remover.get("type") != "exe"
+                    or not remover.get("arguments")
+                    or set(remover) != {"type", "arguments"}
+                ):
+                    raise ProcessorError(
+                        "Companion files require removal arguments for the same EXE"
+                    )
+                remover.update(
+                    location=installer["location"],
+                    hash=approved,
+                    additional_files=deepcopy(installer["additional_files"]),
+                )
         pending, shared_location = pending_catalogs(root, info, catalogs)
         if len(pending) < len(catalogs):
             self.output(f"Preserving existing metadata for {name} {version}.")
@@ -403,7 +474,7 @@ class GorillaImport(Processor):
             }
         elif installer["type"] == "msi" and info.get("uninstaller") == {"type": "msi"}:
             info["uninstaller"].update(location=installer["location"], hash=approved)
-        elif "uninstaller" in info:
+        elif "uninstaller" in info and not assets:
             verify_uninstaller(root, info["uninstaller"])
         records = {}
         for catalog in pending:
@@ -418,6 +489,9 @@ class GorillaImport(Processor):
             publish(target, source=source, record=info)
         elif not target.is_file() or digest(target) != approved:
             raise ProcessorError(f"Installer path occupied: {target}")
+        for path, data in assets.items():
+            if not path.exists():
+                publish(path, script=data)
         if script and not script_path.exists():
             publish(script_path, script=script)
         for path, record in records.items():

@@ -15,14 +15,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            asset: gorilla-admin-2.31.3-linux-amd64
-            sha256: 2e2d8283b9e5fa4569675ea9a8d3dab1e4378e6e6dfe8d384b3de60ac7c8eb0c
+            asset: gorilla-admin-2.31.9-linux-amd64
+            sha256: b4ea9ce79b3df63a656129a9cb3cc7bc71348f55ef1af21a86c634a7ffc88351
           - os: windows-latest
-            asset: gorilla-2.31.3.exe
-            sha256: c7665313706a85e77970bd2a9695becf37ee01cda9e847ae7ba92215262e9fa1
+            asset: gorilla-2.31.9.exe
+            sha256: 70fef465cd1a21eb1753b2ee2ece875ccce0f39628e27c0365ed357a40cc4e24
           - os: macos-latest
-            asset: gorilla-admin-2.31.3-darwin-arm64
-            sha256: 3c09978e7f1197aa847b7748fd2c1c82b463f8358cd1277930b4cbbd208142c5
+            asset: gorilla-admin-2.31.9-darwin-arm64
+            sha256: a22e7233c6d30f9f7599579c796b5858b61f521c693d5ba38781e12eebb48484
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
           from urllib.request import urlretrieve
 
           asset = Path("${{ matrix.asset }}")
-          urlretrieve(f"https://github.com/1dustindavis/gorilla/releases/download/v2.31.3/{asset.name}", asset)
+          urlretrieve(f"https://github.com/1dustindavis/gorilla/releases/download/v2.31.9/{asset.name}", asset)
           if hashlib.sha256(asset.read_bytes()).hexdigest() != "${{ matrix.sha256 }}":
               raise SystemExit(f"Checksum mismatch for {asset}")
           asset.chmod(0o755)

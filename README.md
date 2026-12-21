@@ -56,6 +56,7 @@ Use `autopkg repo-add` with the linked repository URL where listed.
 | ChromeEnterprise-Win64.gorilla | [hansen-m-recipes][hansen] | 7-Zip, osslsigncode |
 | Firefox-Win64.gorilla | — | osslsigncode |
 | Git-Win64.gorilla | [jgstew-recipes][jgstew] | — |
+| [Microsoft365Apps-Win64.gorilla](docs/reference.md#microsoft-365-apps) | [jgstew-recipes][jgstew] | 7-Zip, Python `looseversion`, Gorilla 2.31.9+ |
 | NodeJS-Win64.gorilla | — | — |
 | NotepadPlusPlus-Win64.gorilla | [hansen-m-recipes][hansen] | — |
 | PowerShell-Win64.gorilla | — | — |

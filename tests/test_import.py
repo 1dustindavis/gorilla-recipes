@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from SharedProcessors import GorillaImport as importer
 from SharedProcessors.AuthenticodeVerify import AuthenticodeVerify
 from SharedProcessors.GorillaBuild import GorillaBuild
 from SharedProcessors.GorillaImport import GorillaImport
+from SharedProcessors.PrepareOffice import PrepareOffice
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,6 +73,91 @@ class ImportTests(unittest.TestCase):
     def stage(self):
         GorillaImport(self.env).main()
         return self.env["gorilla_repo_changed"]
+
+    def prepare_office(self, automatic="TRUE"):
+        self.env.update(
+            OFFICE_AUTO_UPDATE=automatic,
+            RECIPE_CACHE_DIR=str(self.root),
+            odt_sha256=self.env["GORILLA_APPROVED_SHA256"],
+            version="16.0.20625.20262",
+        )
+        with patch("SharedProcessors.PrepareOffice.subprocess.run") as run:
+            run.return_value.stdout = b"MZsetup"
+            PrepareOffice(self.env).main()
+        self.env["GORILLA_APPROVED_SHA256"] = self.env["setup_sha256"]
+        self.env["gorilla_version"] = self.env["version"]
+
+    def test_office_channel(self):
+        data = yaml.safe_load(
+            next((ROOT / "Microsoft365").glob("*.gorilla.recipe.yaml")).read_bytes()
+        )
+        pattern = data["Process"][0]["Arguments"]["re_pattern"]
+        feed = json.dumps(
+            [
+                {"channelId": "CurrentPreview", "latestVersion": "16.0.9.1"},
+                {"channelId": "MonthlyEnterprise", "latestVersion": "16.0.3.2"},
+                {"channelId": "Current", "latestVersion": "16.0.4.3"},
+            ]
+        )
+        for channel, want in (
+            ("Current", "16.0.4.3"),
+            ("MonthlyEnterprise", "16.0.3.2"),
+        ):
+            self.assertEqual(
+                re.search(pattern.replace("%OFFICE_CHANNEL%", channel), feed)[
+                    "version"
+                ],
+                want,
+            )
+        self.assertIsNone(
+            re.search(
+                pattern.replace("%OFFICE_CHANNEL%", "Current"),
+                feed.replace('"Current"', '"Other"'),
+            )
+        )
+
+    def test_office_verification(self):
+        self.load_recipe("Microsoft365", "exe")
+        self.source.write_bytes(b"wrong tool")
+        with self.assertRaisesRegex(ProcessorError, "checksum mismatch"):
+            self.prepare_office()
+        self.assertNotIn("setup_sha256", self.env)
+        self.assertFalse((self.root / "setup.exe").exists())
+
+    def test_office_managed_build(self):
+        self.load_recipe("Microsoft365", "exe")
+        self.env["OFFICE_CHANNEL"] = "MonthlyEnterprise"
+        self.prepare_office("FALSE")
+        files = self.env["gorilla_installer_files"]
+        xml = ET.fromstring(files["install.xml"])
+        self.assertEqual(xml.find("Add").get("Version"), self.env["version"])
+        self.assertEqual(xml.find("Add").get("Channel"), "MonthlyEnterprise")
+        self.assertEqual(xml.find("Updates").get("Enabled"), "FALSE")
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        self.env["GORILLA_CATALOGS"].append("qa")
+        self.assertTrue(self.stage())
+        path = next(self.root.rglob("install.xml"))
+        path.write_text("changed")
+        with self.assertRaisesRegex(ProcessorError, "damaged"):
+            self.stage()
+        self.assertEqual(path.read_text(), "changed")
+        path.unlink()
+        with self.assertRaisesRegex(ProcessorError, "missing"):
+            self.stage()
+
+    def test_office_invalid_inputs(self):
+        self.load_recipe("Microsoft365", "exe")
+        with self.assertRaisesRegex(ProcessorError, "OFFICE_AUTO_UPDATE"):
+            self.prepare_office("typo")
+        self.prepare_office()
+        for key in ("../outside.xml", "Setup.exe", "INSTALL.XML"):
+            with self.subTest(key=key), patch.dict(
+                self.env["gorilla_installer_files"], {key: "bad"}
+            ):
+                with self.assertRaises(ProcessorError):
+                    self.stage()
+        self.assertFalse((self.root / "packages").exists())
 
     def test_published_digests(self):
         digest = "a" * 64
@@ -576,6 +663,8 @@ function Start-Sleep { $script:waited++ }
             installer = info["installer"]
             with self.subTest(recipe=recipe.name):
                 self.load_fixture(data, installer["type"])
+                if info["item_name"] == "Microsoft365AppsWin64":
+                    self.prepare_office()
                 if installer["type"] == "msi":
                     msi_arguments[info["item_name"]] = list(
                         installer.get("arguments", [])
@@ -591,6 +680,30 @@ function Start-Sleep { $script:waited++ }
         with self.assertRaisesRegex(ProcessorError, "lock"):
             GorillaBuild(self.env).main()
         catalog = yaml.safe_load((self.root / "catalogs/alpha.yaml").read_bytes())
+        office = catalog["Microsoft365AppsWin64"]
+        self.assertEqual(office["version"], "16.0.20625.20262")
+        self.assertEqual(office["check"]["registry"]["version"], office["version"])
+        for action, filename in (
+            ("installer", "install.xml"),
+            ("uninstaller", "remove.xml"),
+        ):
+            exe = office[action]
+            self.assertEqual(exe["arguments"], ["/configure", filename])
+            self.assertEqual(exe["location"], office["installer"]["location"])
+            for asset in [exe] + exe["additional_files"]:
+                body = (self.root / asset["location"]).read_bytes()
+                self.assertEqual(hashlib.sha256(body).hexdigest(), asset["hash"])
+            folder = (self.root / exe["location"]).parent
+            self.assertIn(
+                (folder / filename).relative_to(self.root).as_posix(),
+                [ref["location"] for ref in exe["additional_files"]],
+            )
+        install = ET.parse(folder / "install.xml")
+        self.assertIsNone(install.find("Add").get("Version"))
+        self.assertEqual(install.find("Updates").get("Enabled"), "TRUE")
+        remove = ET.parse(folder / "remove.xml").find("Remove")
+        self.assertIsNone(remove.get("All"))
+        self.assertEqual([p.get("ID") for p in remove], ["O365ProPlusRetail"])
         for name, args in msi_arguments.items():
             with self.subTest(item=name):
                 self.assertEqual(
@@ -616,7 +729,8 @@ function Start-Sleep { $script:waited++ }
         desktop = catalog["1PasswordWin64"]["check"]
         self.assertFalse(desktop.get("registry", {}).get("name"))
         self.assertEqual(
-            desktop["file"][0]["path"], r"C:\Program Files\1Password\app\8\1Password.exe"
+            desktop["file"][0]["path"],
+            r"C:\Program Files\1Password\app\8\1Password.exe",
         )
         self.assertEqual(desktop["file"][0]["version"], "1.10")
         for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
