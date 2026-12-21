@@ -7,6 +7,10 @@ repository and build catalogs.
 **Run AutoPkg on any platform it supports, including macOS and Linux.**
 You don't need a Windows runner. This repo doesn't add Windows support to AutoPkg.
 
+The Win64 recipes target amd64 Windows devices. Architecture filtering requires
+[Gorilla #310](https://github.com/1dustindavis/gorilla/pull/310) on the builder
+and clients. See [upgrading existing packages](docs/reference.md#device-architecture).
+
 ## Quick start
 
 This example uses AutoPkg 3.0 and a Unix shell. The VS Code recipe includes

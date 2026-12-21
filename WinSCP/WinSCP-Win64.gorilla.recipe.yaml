@@ -7,6 +7,7 @@ Input:
   OSSLSIGNCODE: osslsigncode
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: WinSCPWin64
     display_name: WinSCP
     description: SFTP and SCP file transfer client

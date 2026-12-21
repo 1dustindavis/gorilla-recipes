@@ -19,6 +19,7 @@ Input:
       <Display Level="None" AcceptEULA="TRUE" />
     </Configuration>
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: Microsoft365AppsWin64
     display_name: Microsoft 365 Apps for enterprise
     description: Online installation of the 64-bit Microsoft 365 desktop apps
@@ -28,9 +29,12 @@ Input:
     installer:
       type: exe
       arguments: [/configure, install.xml]
-    uninstaller:
-      type: exe
-      arguments: [/configure, remove.xml]
+    preinstall_script: |
+      $ErrorActionPreference = 'Stop'
+      $key = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
+      if ((Test-Path $key) -and (Get-ItemProperty $key).Platform -ne 'x64') {
+          throw 'Expected 64-bit Click-to-Run Office. Architecture migration is disabled.'
+      }
 Process:
   - Processor: URLTextSearcher
     Arguments:
@@ -44,3 +48,12 @@ Process:
     Arguments:
       GORILLA_APPROVED_SHA256: "%setup_sha256%"
       gorilla_version: "%version%"
+      gorilla_uninstall_script: |
+        $ErrorActionPreference = 'Stop'
+        $office = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
+        if ($office.Platform -ne 'x64' -or ($office.ProductReleaseIds -split ',') -notcontains 'O365ProPlusRetail') {
+            throw 'Expected 64-bit Microsoft 365 Apps for enterprise.'
+        }
+        $setup = Join-Path $PSScriptRoot 'setup.exe'
+        $process = Start-Process -FilePath $setup -WorkingDirectory $PSScriptRoot -ArgumentList '/configure remove.xml' -Wait -PassThru
+        exit $process.ExitCode

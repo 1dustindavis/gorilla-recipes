@@ -21,6 +21,23 @@ before considering `--apply`. Cleanup never runs automatically.
 If you want a build even when some imports fail, put `MakeCatalogs.gorilla`
 last in the same runlist.
 
+## Device architecture
+
+The supplied Win64 recipes set `supported_architectures: [amd64]` in
+`GORILLA_PKGINFO`. This checks the native Windows architecture, regardless
+of where AutoPkg runs. It does not assume x64 emulation on Arm.
+Use distinct item names if you maintain multiple builds.
+
+Upgrade the catalog builder and Windows clients to builds containing
+[Gorilla #310](https://github.com/1dustindavis/gorilla/pull/310) before
+relying on filtering. The 2.31.9 builder drops this field and older clients
+ignore it. Until then, limit assignments to compatible devices.
+
+Review any overrides that supply their own `GORILLA_PKGINFO`. For existing
+packages, add the list to the relevant `packages-info` records, rebuild and
+confirm the field is present in the published catalogs. A same-version import
+stops for review if the lists differ. It never rewrites your records.
+
 ## Microsoft 365 Apps
 
 `Microsoft365Apps-Win64.gorilla` installs Microsoft 365 Apps for enterprise
@@ -50,7 +67,8 @@ OFFICE_AUTO_UPDATE: "FALSE"
 ```
 
 - `"TRUE"` (default) lets Office update itself. Installation requests the latest
-  available build on the channel.
+  available build on the channel, which can be newer than the catalog.
+  Gorilla can still upgrade an older installation when the catalog advances.
 - `"FALSE"` disables Office's automatic checks and pins setup to the catalog
   build. Run AutoPkg regularly and promote tested builds while Microsoft
   still serves them. Office policy can override this setting.
@@ -69,10 +87,15 @@ SHA-256 before extracting only `setup.exe`. Gorilla stages it with hashed
 the same Office build, the import stops for review. Keep separate variants
 in separate staging repos or use distinct item names.
 
-The recipe sets the channel, version and updates. Keep the enterprise
-product and en-us language for the supplied detection rule. Setup runs
-silently and accepts the license terms. Removal targets all languages of
-`O365ProPlusRetail` only. Test on a Windows pilot before deployment.
+Assign only to clean devices or existing 64-bit en-us enterprise installs.
+The registry display name also matches 32-bit Office, so Gorilla can report
+it as installed. Setup checks the Click-to-Run platform before making changes
+and refuses to migrate 32-bit Office. Removal requires the x64 platform and
+`O365ProPlusRetail` and removes all languages of that product only.
+
+Keep the 64-bit enterprise product and include en-us in the configuration.
+Setup runs silently and accepts the license terms. Test on a Windows pilot
+before deployment.
 
 ## Recipe notes
 

@@ -6,6 +6,7 @@ Input:
   GORILLA_REPO: ""
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: TailscaleWin64
     display_name: Tailscale
     description: Connect devices over a private network

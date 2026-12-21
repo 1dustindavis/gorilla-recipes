@@ -65,6 +65,17 @@ def configuration(xml, channel, automatic, version, exclude_apps):
             ET.SubElement(product, "ExcludeApp", ID=app)
 
     add = root.find("Add")
+    if (
+        add.get("OfficeClientEdition") != "64"
+        or add.get("MigrateArch", "FALSE").upper() != "FALSE"
+        or not any(
+            lang.get("ID", "").lower() == "en-us"
+            for lang in product.findall("Language")
+        )
+    ):
+        raise ProcessorError(
+            "Expected 64-bit en-us Office without architecture migration"
+        )
     add.set("Channel", channel)
     if automatic == "FALSE":
         add.set("Version", version)
@@ -84,6 +95,10 @@ class PrepareOffice(Processor):
 
     description = __doc__
     input_variables = {
+        "GORILLA_PKGINFO": {
+            "required": True,
+            "description": "Office installation metadata.",
+        },
         "pathname": {"required": True, "description": "Downloaded ODT wrapper."},
         "odt_sha256": {"required": True, "description": "WinGet wrapper SHA-256."},
         "version": {"required": True, "description": "Office channel build."},
@@ -109,6 +124,14 @@ class PrepareOffice(Processor):
         env = self.env
         env.pop("setup_sha256", None)
         env.pop("gorilla_installer_files", None)
+        info = env["GORILLA_PKGINFO"]
+        if info.get("installer", {}).get("arguments") != [
+            "/configure",
+            "install.xml",
+        ] or not info.get("preinstall_script"):
+            raise ProcessorError(
+                "Keep the Office preinstall check and /configure install.xml arguments"
+            )
         install = configuration(
             env["OFFICE_CONFIGURATION_XML"],
             env["OFFICE_CHANNEL"],

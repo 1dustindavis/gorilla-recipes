@@ -172,6 +172,55 @@ class ImportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ProcessorError, "OFFICE_EXCLUDE_APPS"):
                     self.prepare_office()
 
+    def test_office_detection_requires_matching_setup(self):
+        self.load_recipe("Microsoft365", "exe")
+        xml = self.env["OFFICE_CONFIGURATION_XML"]
+        for invalid in (
+            xml.replace("64", "32"),
+            xml.replace('OfficeClientEdition="64"', ""),
+            xml.replace("<Add ", '<Add MigrateArch="TRUE" '),
+            xml.replace("en-us", "de-de"),
+            xml.replace('<Language ID="en-us" />', ""),
+        ):
+            self.env["OFFICE_CONFIGURATION_XML"] = invalid
+            with self.assertRaisesRegex(ProcessorError, "64-bit en-us"):
+                self.prepare_office()
+        self.env["OFFICE_CONFIGURATION_XML"] = xml.replace(
+            "</Product>", '<Language ID="fr-fr" /></Product>'
+        )
+        self.prepare_office()
+
+    def test_office_arguments(self):
+        self.load_recipe("Microsoft365", "exe")
+        installer = self.env["GORILLA_PKGINFO"]["installer"]
+        with patch.dict(installer, arguments=["/configure", "remove.xml"]):
+            with self.assertRaisesRegex(ProcessorError, "install.xml"):
+                self.prepare_office()
+        self.prepare_office()
+        self.assertTrue(self.stage())
+        path = next(self.info.rglob("*.yaml"))
+        record = yaml.safe_load(path.read_bytes())
+        record["installer"]["arguments"] = ["/configure", "remove.xml"]
+        path.write_text(yaml.safe_dump(record))
+        before = path.read_bytes()
+        for catalogs in (["alpha"], ["alpha", "qa"]):
+            self.env["GORILLA_CATALOGS"] = catalogs
+            with self.assertRaisesRegex(ProcessorError, "Conflicting"):
+                self.stage()
+            self.assertEqual(path.read_bytes(), before)
+            self.assertFalse((self.info / "qa").exists())
+
+    def test_architecture_change_requires_review(self):
+        info = self.env["GORILLA_PKGINFO"]
+        del info["supported_architectures"]
+        self.assertTrue(self.stage())
+        path = next(self.info.rglob("*.yaml"))
+        before = path.read_bytes()
+        info["supported_architectures"] = ["amd64"]
+        with self.assertRaisesRegex(ProcessorError, "supported_architectures"):
+            self.stage()
+        self.assertEqual(path.read_bytes(), before)
+
     def test_office_invalid_inputs(self):
         self.load_recipe("Microsoft365", "exe")
         with self.assertRaisesRegex(ProcessorError, "OFFICE_AUTO_UPDATE"):
@@ -330,6 +379,22 @@ class ImportTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, expected, result.stderr)
             return result.stderr
+
+        self.load_recipe("Microsoft365", "exe")
+        pre = self.env["GORILLA_PKGINFO"]["preinstall_script"]
+        remove = self.env["gorilla_uninstall_script"]
+        run(pre, "function Test-Path { return $false }", 0)
+        stubs = """
+function Test-Path { return $true }
+function Get-ItemProperty { @{ Platform = 'x64'; ProductReleaseIds = 'VisioProRetail,O365ProPlusRetail' } }
+function Start-Process { if ($args -notcontains '/configure remove.xml') { exit 2 }; @{ ExitCode = 5 } }
+"""
+        run(pre, stubs, 0)
+        run(remove, stubs, 5)
+        for platform in ("x86", ""):
+            run(pre, stubs.replace("x64", platform), 1)
+            run(remove, stubs.replace("x64", platform), 1)
+        run(remove, stubs.replace("O365ProPlusRetail", "Other"), 1)
 
         self.load_recipe("WinSCP", "msi")
         info = self.env["GORILLA_PKGINFO"]
@@ -555,6 +620,10 @@ function Start-Sleep { $script:waited++ }
     def test_bad_overrides_leave_no_assets_or_records(self):
         info = self.env["GORILLA_PKGINFO"]
         for override in (
+            {"supported_architectures": None},
+            {"supported_architectures": []},
+            {"supported_architectures": ["amd64", "amd64"]},
+            {"supported_architectures": ["x64"]},
             {"dependencies": "Runtime"},
             {"blocking_apps": [42]},
             {"description": ["invalid"]},
@@ -688,6 +757,7 @@ function Start-Sleep { $script:waited++ }
                 continue
             installer = info["installer"]
             with self.subTest(recipe=recipe.name):
+                self.assertEqual(info["supported_architectures"], ["amd64"])
                 self.load_fixture(data, installer["type"])
                 if info["item_name"] == "Microsoft365AppsWin64":
                     self.prepare_office()
@@ -697,6 +767,11 @@ function Start-Sleep { $script:waited++ }
                     )
                 self.assertTrue(self.stage())
                 self.assertFalse(self.stage())
+                path = next((self.info / "alpha" / info["item_name"]).glob("*.yaml"))
+                self.assertEqual(
+                    yaml.safe_load(path.read_bytes())["supported_architectures"],
+                    ["amd64"],
+                )
                 if info["item_name"] == "FirefoxWin64":
                     self.env["gorilla_version"] = "2.0"
                     self.assertTrue(self.stage())
@@ -709,20 +784,23 @@ function Start-Sleep { $script:waited++ }
         office = catalog["Microsoft365AppsWin64"]
         self.assertEqual(office["version"], "16.0.20625.20262")
         self.assertEqual(office["check"]["registry"]["version"], office["version"])
-        for action, filename in (
-            ("installer", "install.xml"),
-            ("uninstaller", "remove.xml"),
-        ):
-            exe = office[action]
-            self.assertEqual(exe["arguments"], ["/configure", filename])
-            self.assertEqual(exe["location"], office["installer"]["location"])
-            for asset in [exe] + exe["additional_files"]:
+        setup = office["installer"]
+        remover = office["uninstaller"]
+        self.assertEqual(setup["arguments"], ["/configure", "install.xml"])
+        self.assertEqual(remover["type"], "ps1")
+        folder = (self.root / setup["location"]).parent
+        self.assertEqual((self.root / remover["location"]).parent, folder)
+        self.assertIn(
+            {"location": setup["location"], "hash": setup["hash"]},
+            remover["additional_files"],
+        )
+        for action, filename in ((setup, "install.xml"), (remover, "remove.xml")):
+            for asset in [action] + action["additional_files"]:
                 body = (self.root / asset["location"]).read_bytes()
                 self.assertEqual(hashlib.sha256(body).hexdigest(), asset["hash"])
-            folder = (self.root / exe["location"]).parent
             self.assertIn(
                 (folder / filename).relative_to(self.root).as_posix(),
-                [ref["location"] for ref in exe["additional_files"]],
+                [ref["location"] for ref in action["additional_files"]],
             )
         install = ET.parse(folder / "install.xml")
         self.assertIsNone(install.find(".//ExcludeApp"))

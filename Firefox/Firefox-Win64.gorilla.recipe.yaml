@@ -7,6 +7,7 @@ Input:
   OSSLSIGNCODE: osslsigncode
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: FirefoxWin64
     display_name: Mozilla Firefox
     description: Firefox for 64-bit Windows

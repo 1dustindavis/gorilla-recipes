@@ -7,6 +7,7 @@ Input:
   OSSLSIGNCODE: osslsigncode
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: SumatraPDFWin64
     display_name: SumatraPDF
     description: Lightweight PDF and ebook reader

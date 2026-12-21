@@ -6,6 +6,7 @@ Input:
   GORILLA_REPO: ""
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: GitWin64
     display_name: Git for Windows
     description: Git command line tools and Git Bash
