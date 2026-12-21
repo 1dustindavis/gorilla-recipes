@@ -26,17 +26,24 @@ last in the same runlist.
 The supplied Win64 recipes set `supported_architectures: [amd64]` in
 `GORILLA_PKGINFO`. This checks the native Windows architecture, regardless
 of where AutoPkg runs. It does not assume x64 emulation on Arm.
-Use distinct item names if you maintain multiple builds.
+For separate x64 and Arm builds, give both recipes the same `item_name`.
+Use `[amd64]` in one and `[arm64]` in the other. Each needs its own matching
+installer and checks. Changing this list alone won't change the download.
+Gorilla picks the newest compatible build for each device. New restricted
+builds include the architecture in their filenames or bundle directory.
 
-Upgrade the catalog builder and Windows clients to builds containing
+Upgrade the builder, cleanup tool and Windows clients to builds containing
 [Gorilla #310](https://github.com/1dustindavis/gorilla/pull/310) before
-relying on filtering. The 2.31.9 builder drops this field and older clients
+using multiple builds. Older cleanup tools can delete a build you still need.
+The 2.31.9 builder drops this field and older clients
 ignore it. Until then, limit assignments to compatible devices.
 
 Review any overrides that supply their own `GORILLA_PKGINFO`. For existing
 packages, add the list to the relevant `packages-info` records, rebuild and
 confirm the field is present in the published catalogs. A same-version import
-stops for review if the lists differ. It never rewrites your records.
+stops for review if different lists overlap or one is unrestricted.
+The importer never rewrites your records. If you tested the earlier Office
+bundle layout, stage it in a fresh directory or wait for the next build.
 
 ## Microsoft 365 Apps
 
@@ -84,8 +91,8 @@ The downloader uses the [WinGet manifest](https://github.com/microsoft/winget-pk
 to locate Microsoft's deployment tool. `PrepareOffice` checks the wrapper's
 SHA-256 before extracting only `setup.exe`. Gorilla stages it with hashed
 `install.xml` and `remove.xml` files. If the tool or configuration changes at
-the same Office build, the import stops for review. Keep separate variants
-in separate staging repos or use distinct item names.
+the same Office build, the import stops for review. Use distinct item names for different
+Office configurations targeting the same architecture.
 
 Assign only to clean devices or existing 64-bit en-us enterprise installs.
 The registry display name also matches 32-bit Office, so Gorilla can report
@@ -191,7 +198,7 @@ edits. Edit existing package-info deliberately and rebuild for metadata-only
 changes. Keep future defaults in the override. For existing Chrome or 7-Zip
 overrides, copy the recipe's `uninstaller` block into `GORILLA_PKGINFO` to
 use native MSI removal on future imports. Existing records stay unchanged.
-A different payload at the same version or a downgrade requires review.
+A different payload at the same version or a downgrade for the same architecture requires review.
 Repeat imports verify the installer and any file-based uninstaller against
 their recorded hashes.
 

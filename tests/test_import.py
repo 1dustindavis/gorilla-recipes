@@ -875,6 +875,79 @@ function Start-Sleep { $script:waited++ }
                 hashlib.sha256(script.read_bytes()).hexdigest(), remover["hash"]
             )
 
+    def test_independent_architecture_builds(self):
+        info = self.env["GORILLA_PKGINFO"]
+        info["item_name"] = "Browser"
+        self.assertTrue(self.stage())
+        original = next(self.info.rglob("*.yaml"))
+        before = original.read_bytes()
+        self.env["gorilla_version"] = "2"
+        self.assertTrue(self.stage())
+
+        # The Arm release lags x64 and uses different installer and removal files.
+        info["supported_architectures"] = ["arm64"]
+        self.env["gorilla_version"] = "1.10"
+        self.source.write_bytes(b"arm")
+        self.env["GORILLA_APPROVED_SHA256"] = hashlib.sha256(b"arm").hexdigest()
+        self.env["gorilla_uninstall_script"] = "exit 0"
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        self.assertEqual(original.read_bytes(), before)
+        records = [yaml.safe_load(p.read_bytes()) for p in self.info.rglob("*.yaml")]
+        self.assertEqual(len(records), 3)
+        for action in ("installer", "uninstaller"):
+            self.assertEqual(len({r[action]["location"] for r in records}), 3)
+            for record in records:
+                ref = record[action]
+                self.assertEqual(
+                    hashlib.sha256(
+                        (self.root / ref["location"]).read_bytes()
+                    ).hexdigest(),
+                    ref["hash"],
+                )
+        self.env["GORILLA_CATALOGS"].append("qa")
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        self.env["gorilla_version"] = "1.9"
+        with self.assertRaisesRegex(ProcessorError, "Newer version"):
+            self.stage()
+
+    def test_legacy_arm_record_does_not_block_x64(self):
+        info = self.env["GORILLA_PKGINFO"]
+        del info["supported_architectures"]
+        self.assertTrue(self.stage())
+        path = next(self.info.rglob("*.yaml"))
+        record = yaml.safe_load(path.read_bytes())
+        record["supported_architectures"] = ["arm64"]
+        path.write_text(yaml.safe_dump(record))
+        before = path.read_bytes()
+        info["supported_architectures"] = ["arm64"]
+        self.assertFalse(self.stage())
+
+        info["supported_architectures"] = ["amd64"]
+        self.source.write_bytes(b"x64")
+        self.env["GORILLA_APPROVED_SHA256"] = hashlib.sha256(b"x64").hexdigest()
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(
+            (self.root / record["installer"]["location"]).read_bytes(), b"fixture"
+        )
+        self.assertEqual(len(list(self.info.rglob("*.yaml"))), 2)
+
+    def test_architecture_overlap(self):
+        info = self.env["GORILLA_PKGINFO"]
+        info["supported_architectures"] = ["amd64", "arm64"]
+        self.assertTrue(self.stage())
+        info["supported_architectures"].reverse()
+        self.assertFalse(self.stage())
+        self.env["gorilla_version"] = "1.10.0"
+        for targets in (["arm64"], ["x86", "amd64"]):
+            info["supported_architectures"] = targets
+            with self.assertRaisesRegex(ProcessorError, "supported_architectures"):
+                self.stage()
+        self.assertEqual(len(list(self.info.rglob("*.yaml"))), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
