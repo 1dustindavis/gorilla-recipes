@@ -32,11 +32,10 @@ installer and checks. Changing this list alone won't change the download.
 Gorilla picks the newest compatible build for each device. New restricted
 builds include the architecture in their filenames or bundle directory.
 
-Upgrade the builder, cleanup tool and Windows clients to builds containing
-[Gorilla #310](https://github.com/1dustindavis/gorilla/pull/310) before
-using multiple builds. Older cleanup tools can delete a build you still need.
-The 2.31.9 builder drops this field and older clients
-ignore it. Until then, limit assignments to compatible devices.
+Use [Gorilla 2.31.12](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.12)
+or newer on the catalog builder, cleanup tool and Windows clients before
+relying on architecture filtering. Older builders drop the field, older clients
+ignore it and older cleanup tools can delete a build you still need.
 
 Review any overrides that supply their own `GORILLA_PKGINFO`. For existing
 packages, add the list to the relevant `packages-info` records, rebuild and

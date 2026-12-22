@@ -8,8 +8,9 @@ repository and build catalogs.
 You don't need a Windows runner. This repo doesn't add Windows support to AutoPkg.
 
 The Win64 recipes target amd64 Windows devices. Architecture filtering requires
-[Gorilla #310](https://github.com/1dustindavis/gorilla/pull/310) on the builder
-and clients. See [upgrading existing packages](docs/reference.md#device-architecture).
+[Gorilla 2.31.12](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.12)
+or newer on the builder, cleanup tool and Windows clients.
+See [upgrading existing packages](docs/reference.md#device-architecture).
 
 ## Quick start
 
