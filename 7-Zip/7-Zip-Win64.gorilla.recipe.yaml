@@ -6,6 +6,7 @@ Input:
   GORILLA_REPO: ""
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: 7ZipWin64
     display_name: 7-Zip
     description: Create and extract compressed archives

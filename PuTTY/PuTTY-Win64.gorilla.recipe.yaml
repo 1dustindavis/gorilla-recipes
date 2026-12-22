@@ -6,6 +6,7 @@ Input:
   GORILLA_REPO: ""
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: PuTTYWin64
     display_name: PuTTY
     description: SSH and Telnet client

@@ -7,6 +7,11 @@ repository and build catalogs.
 **Run AutoPkg on any platform it supports, including macOS and Linux.**
 You don't need a Windows runner. This repo doesn't add Windows support to AutoPkg.
 
+The Win64 recipes target amd64 Windows devices. Architecture filtering requires
+[Gorilla 2.31.12](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.12)
+or newer on the builder, cleanup tool and Windows clients.
+See [upgrading existing packages](docs/reference.md#device-architecture).
+
 ## Quick start
 
 This example uses AutoPkg 3.0 and a Unix shell. The VS Code recipe includes
@@ -56,6 +61,7 @@ Use `autopkg repo-add` with the linked repository URL where listed.
 | ChromeEnterprise-Win64.gorilla | [hansen-m-recipes][hansen] | 7-Zip, osslsigncode |
 | Firefox-Win64.gorilla | — | osslsigncode |
 | Git-Win64.gorilla | [jgstew-recipes][jgstew] | — |
+| [Microsoft365Apps-Win64.gorilla](docs/reference.md#microsoft-365-apps) | [jgstew-recipes][jgstew] | 7-Zip, Python `looseversion`, Gorilla 2.31.9+ |
 | NodeJS-Win64.gorilla | — | — |
 | NotepadPlusPlus-Win64.gorilla | [hansen-m-recipes][hansen] | — |
 | PowerShell-Win64.gorilla | — | — |

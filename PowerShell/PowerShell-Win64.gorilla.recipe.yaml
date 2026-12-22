@@ -6,6 +6,7 @@ Input:
   GORILLA_REPO: ""
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: PowerShellWin64
     display_name: PowerShell 7 LTS
     description: PowerShell 7.6 command shell and scripting language

@@ -1,0 +1,59 @@
+Description: Stage Microsoft 365 Apps for enterprise using the Office channel build.
+Identifier: com.github.1dustindavis.gorilla.Microsoft365Apps-Win64
+ParentRecipe: com.github.1dustindavis.download.OfficeDeploymentTool
+MinimumVersion: "3.0"
+Input:
+  GORILLA_REPO: ""
+  GORILLA_CATALOGS: [alpha]
+  OFFICE_CHANNEL: Current
+  OFFICE_AUTO_UPDATE: "TRUE"
+  # Example: OFFICE_EXCLUDE_APPS: [Access, OneNote, Teams]
+  OFFICE_EXCLUDE_APPS: []
+  OFFICE_CONFIGURATION_XML: |
+    <Configuration>
+      <Add OfficeClientEdition="64">
+        <Product ID="O365ProPlusRetail">
+          <Language ID="en-us" />
+        </Product>
+      </Add>
+      <Display Level="None" AcceptEULA="TRUE" />
+    </Configuration>
+  GORILLA_PKGINFO:
+    supported_architectures: [amd64]
+    item_name: Microsoft365AppsWin64
+    display_name: Microsoft 365 Apps for enterprise
+    description: Online installation of the 64-bit Microsoft 365 desktop apps
+    check:
+      registry:
+        name: Microsoft 365 Apps for enterprise - en-us
+    installer:
+      type: exe
+      arguments: [/configure, install.xml]
+    preinstall_script: |
+      $ErrorActionPreference = 'Stop'
+      $key = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
+      if ((Test-Path $key) -and (Get-ItemProperty $key).Platform -ne 'x64') {
+          throw 'Expected 64-bit Click-to-Run Office. Architecture migration is disabled.'
+      }
+Process:
+  - Processor: URLTextSearcher
+    Arguments:
+      url: https://clients.config.office.net/releases/v1.0/OfficeReleases
+      re_pattern: '"channelId"\s*:\s*"%OFFICE_CHANNEL%"[^{}]*?"latestVersion"\s*:\s*"(?P<version>16\.0\.\d+\.\d+)"'
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/PrepareOffice
+    Arguments:
+      odt_sha256: "%odt_sha256%"
+      version: "%version%"
+  - Processor: com.github.1dustindavis.gorilla.SharedProcessors/GorillaImport
+    Arguments:
+      GORILLA_APPROVED_SHA256: "%setup_sha256%"
+      gorilla_version: "%version%"
+      gorilla_uninstall_script: |
+        $ErrorActionPreference = 'Stop'
+        $office = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
+        if ($office.Platform -ne 'x64' -or ($office.ProductReleaseIds -split ',') -notcontains 'O365ProPlusRetail') {
+            throw 'Expected 64-bit Microsoft 365 Apps for enterprise.'
+        }
+        $setup = Join-Path $PSScriptRoot 'setup.exe'
+        $process = Start-Process -FilePath $setup -WorkingDirectory $PSScriptRoot -ArgumentList '/configure remove.xml' -Wait -PassThru
+        exit $process.ExitCode

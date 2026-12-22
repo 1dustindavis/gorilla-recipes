@@ -21,6 +21,88 @@ before considering `--apply`. Cleanup never runs automatically.
 If you want a build even when some imports fail, put `MakeCatalogs.gorilla`
 last in the same runlist.
 
+## Device architecture
+
+The supplied Win64 recipes set `supported_architectures: [amd64]` in
+`GORILLA_PKGINFO`. This checks the native Windows architecture, regardless
+of where AutoPkg runs. It does not assume x64 emulation on Arm.
+For separate x64 and Arm builds, give both recipes the same `item_name`.
+Use `[amd64]` in one and `[arm64]` in the other. Each needs its own matching
+installer and checks. Changing this list alone won't change the download.
+Gorilla picks the newest compatible build for each device. New restricted
+builds include the architecture in their filenames or bundle directory.
+
+Use [Gorilla 2.31.12](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.12)
+or newer on the catalog builder, cleanup tool and Windows clients before
+relying on architecture filtering. Older builders drop the field, older clients
+ignore it and older cleanup tools can delete a build you still need.
+
+Review any overrides that supply their own `GORILLA_PKGINFO`. For existing
+packages, add the list to the relevant `packages-info` records, rebuild and
+confirm the field is present in the published catalogs. A same-version import
+stops for review if different lists overlap or one is unrestricted.
+The importer never rewrites your records. If you tested the earlier Office
+bundle layout, stage it in a fresh directory or wait for the next build.
+
+## Microsoft 365 Apps
+
+`Microsoft365Apps-Win64.gorilla` installs Microsoft 365 Apps for enterprise
+(64-bit, en-us, Current Channel) from Microsoft's CDN.
+
+- **AutoPkg runner:** AutoPkg 3.0+, [jgstew-recipes](https://github.com/autopkg/jgstew-recipes),
+  Python `looseversion` in AutoPkg's environment and 7-Zip (`7zz` or `7z` on
+  PATH, or set `sevenzip_path`).
+- **Catalog builder and Windows clients:** Gorilla 2.31.9 or newer.
+
+To exclude apps, set `OFFICE_EXCLUDE_APPS` in your recipe override before
+the first import. The default `[]` adds no exclusions.
+
+```yaml
+OFFICE_EXCLUDE_APPS: [Access, OneNote, Teams]
+```
+
+Use Microsoft's [ExcludeApp IDs](https://learn.microsoft.com/en-us/microsoft-365-apps/deploy/office-deployment-tool-configuration-options#excludeapp-element).
+The list adds to exclusions in `OFFICE_CONFIGURATION_XML`. When setup runs
+again, it can remove previously installed apps on the list.
+
+To let Gorilla control updates, set this string in your AutoPkg override
+before the first import:
+
+```yaml
+OFFICE_AUTO_UPDATE: "FALSE"
+```
+
+- `"TRUE"` (default) lets Office update itself. Installation requests the latest
+  available build on the channel, which can be newer than the catalog.
+  Gorilla can still upgrade an older installation when the catalog advances.
+- `"FALSE"` disables Office's automatic checks and pins setup to the catalog
+  build. Run AutoPkg regularly and promote tested builds while Microsoft
+  still serves them. Office policy can override this setting.
+
+Set `OFFICE_CHANNEL` to `Current` or `MonthlyEnterprise`. AutoPkg reads the
+[Office release feed](https://clients.config.office.net/releases/v1.0/OfficeReleases)
+and uses the channel build for both the package version and the registry check.
+Gorilla skips equal or newer installations. Use `Microsoft365AppsWin64` in
+`managed_installs` for new installs and upgrades or `managed_updates` for
+existing installations only. A settings change alone won't rerun setup.
+
+The downloader uses the [WinGet manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Microsoft/OfficeDeploymentTool)
+to locate Microsoft's deployment tool. `PrepareOffice` checks the wrapper's
+SHA-256 before extracting only `setup.exe`. Gorilla stages it with hashed
+`install.xml` and `remove.xml` files. If the tool or configuration changes at
+the same Office build, the import stops for review. Use distinct item names for different
+Office configurations targeting the same architecture.
+
+Assign only to clean devices or existing 64-bit en-us enterprise installs.
+The registry display name also matches 32-bit Office, so Gorilla can report
+it as installed. Setup checks the Click-to-Run platform before making changes
+and refuses to migrate 32-bit Office. Removal requires the x64 platform and
+`O365ProPlusRetail` and removes all languages of that product only.
+
+Keep the 64-bit enterprise product and include en-us in the configuration.
+Setup runs silently and accepts the license terms. Test on a Windows pilot
+before deployment.
+
 ## Recipe notes
 
 - 1Password uses the latest x64 machine-wide MSI listed in
@@ -115,7 +197,7 @@ edits. Edit existing package-info deliberately and rebuild for metadata-only
 changes. Keep future defaults in the override. For existing Chrome or 7-Zip
 overrides, copy the recipe's `uninstaller` block into `GORILLA_PKGINFO` to
 use native MSI removal on future imports. Existing records stay unchanged.
-A different payload at the same version or a downgrade requires review.
+A different payload at the same version or a downgrade for the same architecture requires review.
 Repeat imports verify the installer and any file-based uninstaller against
 their recorded hashes.
 

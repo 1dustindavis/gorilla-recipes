@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from SharedProcessors import GorillaImport as importer
 from SharedProcessors.AuthenticodeVerify import AuthenticodeVerify
 from SharedProcessors.GorillaBuild import GorillaBuild
 from SharedProcessors.GorillaImport import GorillaImport
+from SharedProcessors.PrepareOffice import PrepareOffice
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,6 +73,166 @@ class ImportTests(unittest.TestCase):
     def stage(self):
         GorillaImport(self.env).main()
         return self.env["gorilla_repo_changed"]
+
+    def prepare_office(self, automatic="TRUE"):
+        self.env.update(
+            OFFICE_AUTO_UPDATE=automatic,
+            RECIPE_CACHE_DIR=str(self.root),
+            odt_sha256=self.env["GORILLA_APPROVED_SHA256"],
+            version="16.0.20625.20262",
+        )
+        with patch("SharedProcessors.PrepareOffice.subprocess.run") as run:
+            run.return_value.stdout = b"MZsetup"
+            PrepareOffice(self.env).main()
+        self.env["GORILLA_APPROVED_SHA256"] = self.env["setup_sha256"]
+        self.env["gorilla_version"] = self.env["version"]
+
+    def test_office_channel(self):
+        data = yaml.safe_load(
+            next((ROOT / "Microsoft365").glob("*.gorilla.recipe.yaml")).read_bytes()
+        )
+        pattern = data["Process"][0]["Arguments"]["re_pattern"]
+        feed = json.dumps(
+            [
+                {"channelId": "CurrentPreview", "latestVersion": "16.0.9.1"},
+                {"channelId": "MonthlyEnterprise", "latestVersion": "16.0.3.2"},
+                {"channelId": "Current", "latestVersion": "16.0.4.3"},
+            ]
+        )
+        for channel, want in (
+            ("Current", "16.0.4.3"),
+            ("MonthlyEnterprise", "16.0.3.2"),
+        ):
+            self.assertEqual(
+                re.search(pattern.replace("%OFFICE_CHANNEL%", channel), feed)[
+                    "version"
+                ],
+                want,
+            )
+        self.assertIsNone(
+            re.search(
+                pattern.replace("%OFFICE_CHANNEL%", "Current"),
+                feed.replace('"Current"', '"Other"'),
+            )
+        )
+
+    def test_office_verification(self):
+        self.load_recipe("Microsoft365", "exe")
+        self.source.write_bytes(b"wrong tool")
+        with self.assertRaisesRegex(ProcessorError, "checksum mismatch"):
+            self.prepare_office()
+        self.assertNotIn("setup_sha256", self.env)
+        self.assertFalse((self.root / "setup.exe").exists())
+
+    def test_office_managed_build(self):
+        self.load_recipe("Microsoft365", "exe")
+        self.env["OFFICE_CHANNEL"] = "MonthlyEnterprise"
+        self.prepare_office("FALSE")
+        files = self.env["gorilla_installer_files"]
+        xml = ET.fromstring(files["install.xml"])
+        self.assertEqual(xml.find("Add").get("Version"), self.env["version"])
+        self.assertEqual(xml.find("Add").get("Channel"), "MonthlyEnterprise")
+        self.assertEqual(xml.find("Updates").get("Enabled"), "FALSE")
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        self.env["GORILLA_CATALOGS"].append("qa")
+        self.assertTrue(self.stage())
+        path = next(self.root.rglob("install.xml"))
+        path.write_text("changed")
+        with self.assertRaisesRegex(ProcessorError, "damaged"):
+            self.stage()
+        self.assertEqual(path.read_text(), "changed")
+        path.unlink()
+        with self.assertRaisesRegex(ProcessorError, "missing"):
+            self.stage()
+
+    def test_office_exclusions(self):
+        self.load_recipe("Microsoft365", "exe")
+        self.env["OFFICE_EXCLUDE_APPS"] = ["Teams", "Access", "Teams"]
+        self.env["OFFICE_CONFIGURATION_XML"] = self.env[
+            "OFFICE_CONFIGURATION_XML"
+        ].replace(
+            "</Product>",
+            '<ExcludeApp ID="OneNote"/><ExcludeApp ID="Access"/></Product>',
+        )
+        self.prepare_office("FALSE")
+        files = self.env["gorilla_installer_files"]
+        install = ET.fromstring(files["install.xml"])
+        self.assertCountEqual(
+            [app.get("ID") for app in install.findall("Add/Product/ExcludeApp")],
+            ["OneNote", "Access", "Teams"],
+        )
+        self.assertNotIn("ExcludeApp", files["remove.xml"])
+
+    def test_office_invalid_exclusions(self):
+        for invalid in ("Teams", ["Teems"], [None]):
+            with self.subTest(invalid=invalid):
+                self.load_recipe("Microsoft365", "exe")
+                self.env["OFFICE_EXCLUDE_APPS"] = invalid
+                with self.assertRaisesRegex(ProcessorError, "OFFICE_EXCLUDE_APPS"):
+                    self.prepare_office()
+
+    def test_office_detection_requires_matching_setup(self):
+        self.load_recipe("Microsoft365", "exe")
+        xml = self.env["OFFICE_CONFIGURATION_XML"]
+        for invalid in (
+            xml.replace("64", "32"),
+            xml.replace('OfficeClientEdition="64"', ""),
+            xml.replace("<Add ", '<Add MigrateArch="TRUE" '),
+            xml.replace("en-us", "de-de"),
+            xml.replace('<Language ID="en-us" />', ""),
+        ):
+            self.env["OFFICE_CONFIGURATION_XML"] = invalid
+            with self.assertRaisesRegex(ProcessorError, "64-bit en-us"):
+                self.prepare_office()
+        self.env["OFFICE_CONFIGURATION_XML"] = xml.replace(
+            "</Product>", '<Language ID="fr-fr" /></Product>'
+        )
+        self.prepare_office()
+
+    def test_office_arguments(self):
+        self.load_recipe("Microsoft365", "exe")
+        installer = self.env["GORILLA_PKGINFO"]["installer"]
+        with patch.dict(installer, arguments=["/configure", "remove.xml"]):
+            with self.assertRaisesRegex(ProcessorError, "install.xml"):
+                self.prepare_office()
+        self.prepare_office()
+        self.assertTrue(self.stage())
+        path = next(self.info.rglob("*.yaml"))
+        record = yaml.safe_load(path.read_bytes())
+        record["installer"]["arguments"] = ["/configure", "remove.xml"]
+        path.write_text(yaml.safe_dump(record))
+        before = path.read_bytes()
+        for catalogs in (["alpha"], ["alpha", "qa"]):
+            self.env["GORILLA_CATALOGS"] = catalogs
+            with self.assertRaisesRegex(ProcessorError, "Conflicting"):
+                self.stage()
+            self.assertEqual(path.read_bytes(), before)
+            self.assertFalse((self.info / "qa").exists())
+
+    def test_architecture_change_requires_review(self):
+        info = self.env["GORILLA_PKGINFO"]
+        del info["supported_architectures"]
+        self.assertTrue(self.stage())
+        path = next(self.info.rglob("*.yaml"))
+        before = path.read_bytes()
+        info["supported_architectures"] = ["amd64"]
+        with self.assertRaisesRegex(ProcessorError, "supported_architectures"):
+            self.stage()
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_office_invalid_inputs(self):
+        self.load_recipe("Microsoft365", "exe")
+        with self.assertRaisesRegex(ProcessorError, "OFFICE_AUTO_UPDATE"):
+            self.prepare_office("typo")
+        self.prepare_office()
+        for key in ("../outside.xml", "Setup.exe", "INSTALL.XML"):
+            with self.subTest(key=key), patch.dict(
+                self.env["gorilla_installer_files"], {key: "bad"}
+            ):
+                with self.assertRaises(ProcessorError):
+                    self.stage()
+        self.assertFalse((self.root / "packages").exists())
 
     def test_published_digests(self):
         digest = "a" * 64
@@ -217,6 +379,22 @@ class ImportTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, expected, result.stderr)
             return result.stderr
+
+        self.load_recipe("Microsoft365", "exe")
+        pre = self.env["GORILLA_PKGINFO"]["preinstall_script"]
+        remove = self.env["gorilla_uninstall_script"]
+        run(pre, "function Test-Path { return $false }", 0)
+        stubs = """
+function Test-Path { return $true }
+function Get-ItemProperty { @{ Platform = 'x64'; ProductReleaseIds = 'VisioProRetail,O365ProPlusRetail' } }
+function Start-Process { if ($args -notcontains '/configure remove.xml') { exit 2 }; @{ ExitCode = 5 } }
+"""
+        run(pre, stubs, 0)
+        run(remove, stubs, 5)
+        for platform in ("x86", ""):
+            run(pre, stubs.replace("x64", platform), 1)
+            run(remove, stubs.replace("x64", platform), 1)
+        run(remove, stubs.replace("O365ProPlusRetail", "Other"), 1)
 
         self.load_recipe("WinSCP", "msi")
         info = self.env["GORILLA_PKGINFO"]
@@ -442,6 +620,10 @@ function Start-Sleep { $script:waited++ }
     def test_bad_overrides_leave_no_assets_or_records(self):
         info = self.env["GORILLA_PKGINFO"]
         for override in (
+            {"supported_architectures": None},
+            {"supported_architectures": []},
+            {"supported_architectures": ["amd64", "amd64"]},
+            {"supported_architectures": ["x64"]},
             {"dependencies": "Runtime"},
             {"blocking_apps": [42]},
             {"description": ["invalid"]},
@@ -575,13 +757,21 @@ function Start-Sleep { $script:waited++ }
                 continue
             installer = info["installer"]
             with self.subTest(recipe=recipe.name):
+                self.assertEqual(info["supported_architectures"], ["amd64"])
                 self.load_fixture(data, installer["type"])
+                if info["item_name"] == "Microsoft365AppsWin64":
+                    self.prepare_office()
                 if installer["type"] == "msi":
                     msi_arguments[info["item_name"]] = list(
                         installer.get("arguments", [])
                     )
                 self.assertTrue(self.stage())
                 self.assertFalse(self.stage())
+                path = next((self.info / "alpha" / info["item_name"]).glob("*.yaml"))
+                self.assertEqual(
+                    yaml.safe_load(path.read_bytes())["supported_architectures"],
+                    ["amd64"],
+                )
                 if info["item_name"] == "FirefoxWin64":
                     self.env["gorilla_version"] = "2.0"
                     self.assertTrue(self.stage())
@@ -591,6 +781,34 @@ function Start-Sleep { $script:waited++ }
         with self.assertRaisesRegex(ProcessorError, "lock"):
             GorillaBuild(self.env).main()
         catalog = yaml.safe_load((self.root / "catalogs/alpha.yaml").read_bytes())
+        office = catalog["Microsoft365AppsWin64"]
+        self.assertEqual(office["version"], "16.0.20625.20262")
+        self.assertEqual(office["check"]["registry"]["version"], office["version"])
+        setup = office["installer"]
+        remover = office["uninstaller"]
+        self.assertEqual(setup["arguments"], ["/configure", "install.xml"])
+        self.assertEqual(remover["type"], "ps1")
+        folder = (self.root / setup["location"]).parent
+        self.assertEqual((self.root / remover["location"]).parent, folder)
+        self.assertIn(
+            {"location": setup["location"], "hash": setup["hash"]},
+            remover["additional_files"],
+        )
+        for action, filename in ((setup, "install.xml"), (remover, "remove.xml")):
+            for asset in [action] + action["additional_files"]:
+                body = (self.root / asset["location"]).read_bytes()
+                self.assertEqual(hashlib.sha256(body).hexdigest(), asset["hash"])
+            self.assertIn(
+                (folder / filename).relative_to(self.root).as_posix(),
+                [ref["location"] for ref in action["additional_files"]],
+            )
+        install = ET.parse(folder / "install.xml")
+        self.assertIsNone(install.find(".//ExcludeApp"))
+        self.assertIsNone(install.find("Add").get("Version"))
+        self.assertEqual(install.find("Updates").get("Enabled"), "TRUE")
+        remove = ET.parse(folder / "remove.xml").find("Remove")
+        self.assertIsNone(remove.get("All"))
+        self.assertEqual([p.get("ID") for p in remove], ["O365ProPlusRetail"])
         for name, args in msi_arguments.items():
             with self.subTest(item=name):
                 self.assertEqual(
@@ -616,7 +834,8 @@ function Start-Sleep { $script:waited++ }
         desktop = catalog["1PasswordWin64"]["check"]
         self.assertFalse(desktop.get("registry", {}).get("name"))
         self.assertEqual(
-            desktop["file"][0]["path"], r"C:\Program Files\1Password\app\8\1Password.exe"
+            desktop["file"][0]["path"],
+            r"C:\Program Files\1Password\app\8\1Password.exe",
         )
         self.assertEqual(desktop["file"][0]["version"], "1.10")
         for name in ("7ZipWin64", "VLCWin64", "VSCodeWin64"):
@@ -655,6 +874,79 @@ function Start-Sleep { $script:waited++ }
             self.assertEqual(
                 hashlib.sha256(script.read_bytes()).hexdigest(), remover["hash"]
             )
+
+    def test_independent_architecture_builds(self):
+        info = self.env["GORILLA_PKGINFO"]
+        info["item_name"] = "Browser"
+        self.assertTrue(self.stage())
+        original = next(self.info.rglob("*.yaml"))
+        before = original.read_bytes()
+        self.env["gorilla_version"] = "2"
+        self.assertTrue(self.stage())
+
+        # The Arm release lags x64 and uses different installer and removal files.
+        info["supported_architectures"] = ["arm64"]
+        self.env["gorilla_version"] = "1.10"
+        self.source.write_bytes(b"arm")
+        self.env["GORILLA_APPROVED_SHA256"] = hashlib.sha256(b"arm").hexdigest()
+        self.env["gorilla_uninstall_script"] = "exit 0"
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        self.assertEqual(original.read_bytes(), before)
+        records = [yaml.safe_load(p.read_bytes()) for p in self.info.rglob("*.yaml")]
+        self.assertEqual(len(records), 3)
+        for action in ("installer", "uninstaller"):
+            self.assertEqual(len({r[action]["location"] for r in records}), 3)
+            for record in records:
+                ref = record[action]
+                self.assertEqual(
+                    hashlib.sha256(
+                        (self.root / ref["location"]).read_bytes()
+                    ).hexdigest(),
+                    ref["hash"],
+                )
+        self.env["GORILLA_CATALOGS"].append("qa")
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        self.env["gorilla_version"] = "1.9"
+        with self.assertRaisesRegex(ProcessorError, "Newer version"):
+            self.stage()
+
+    def test_legacy_arm_record_does_not_block_x64(self):
+        info = self.env["GORILLA_PKGINFO"]
+        del info["supported_architectures"]
+        self.assertTrue(self.stage())
+        path = next(self.info.rglob("*.yaml"))
+        record = yaml.safe_load(path.read_bytes())
+        record["supported_architectures"] = ["arm64"]
+        path.write_text(yaml.safe_dump(record))
+        before = path.read_bytes()
+        info["supported_architectures"] = ["arm64"]
+        self.assertFalse(self.stage())
+
+        info["supported_architectures"] = ["amd64"]
+        self.source.write_bytes(b"x64")
+        self.env["GORILLA_APPROVED_SHA256"] = hashlib.sha256(b"x64").hexdigest()
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(
+            (self.root / record["installer"]["location"]).read_bytes(), b"fixture"
+        )
+        self.assertEqual(len(list(self.info.rglob("*.yaml"))), 2)
+
+    def test_architecture_overlap(self):
+        info = self.env["GORILLA_PKGINFO"]
+        info["supported_architectures"] = ["amd64", "arm64"]
+        self.assertTrue(self.stage())
+        info["supported_architectures"].reverse()
+        self.assertFalse(self.stage())
+        self.env["gorilla_version"] = "1.10.0"
+        for targets in (["arm64"], ["x86", "amd64"]):
+            info["supported_architectures"] = targets
+            with self.assertRaisesRegex(ProcessorError, "supported_architectures"):
+                self.stage()
+        self.assertEqual(len(list(self.info.rglob("*.yaml"))), 1)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ Input:
   OSSLSIGNCODE: osslsigncode
   GORILLA_CATALOGS: [alpha]
   GORILLA_PKGINFO:
+    supported_architectures: [amd64]
     item_name: VLCWin64
     display_name: VLC media player
     description: Play video and audio files and network streams
