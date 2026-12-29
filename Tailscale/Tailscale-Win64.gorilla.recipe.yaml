@@ -11,8 +11,8 @@ Input:
     display_name: Tailscale
     description: Connect devices over a private network
     check:
-      registry:
-        name: Tailscale
+      file:
+        - path: 'C:\Program Files\Tailscale\tailscaled.exe'
     installer:
       type: msi
     uninstaller:

@@ -25,6 +25,13 @@ from SharedProcessors.PrepareOffice import PrepareOffice
 
 ROOT = Path(__file__).resolve().parents[1]
 
+FILE_CHECKS = {
+    "GoogleChromeWin64": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    "PowerShellWin64": r"C:\Program Files\PowerShell\7\pwsh.exe",
+    "TailscaleWin64": r"C:\Program Files\Tailscale\tailscaled.exe",
+    "ZoomWin64": r"C:\Program Files\Zoom\bin\Zoom.exe",
+}
+
 
 class ImportTests(unittest.TestCase):
     def setUp(self):
@@ -464,6 +471,42 @@ function Start-Sleep { $script:waited++ }
             names.add(download["filename"].replace("%version%", fields["version"]))
         self.assertEqual(len(names), 2)
 
+    def test_zoom_file_and_package_versions(self):
+        self.load_recipe("Zoom", "msi")
+        args = yaml.safe_load(
+            (ROOT / "Zoom/Zoom-Win64.gorilla.recipe.yaml").read_bytes()
+        )["Process"][-1]["Arguments"]
+        self.assertEqual(args["gorilla_version"], "%zoom_series%.%zoom_build%")
+        self.assertEqual(args["gorilla_file_version"], "%version%")
+        self.env.update(gorilla_version="7.2.51704", gorilla_file_version="7.2.5.51704")
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        record = yaml.safe_load(next(self.info.rglob("*.yaml")).read_bytes())
+        self.assertEqual(record["version"], "7.2.51704")
+        self.assertEqual(
+            record["check"],
+            {"file": [{"path": FILE_CHECKS["ZoomWin64"], "version": "7.2.5.51704"}]},
+        )
+
+    def test_file_version_overrides(self):
+        self.load_recipe("Zoom", "msi")
+        info = self.env["GORILLA_PKGINFO"]
+        self.env.update(gorilla_version="7.2.51704", gorilla_file_version="invalid")
+        with self.assertRaisesRegex(ProcessorError, "dotted numeric"):
+            self.stage()
+        self.env["gorilla_file_version"] = "7.2.5.51704"
+        info["check"]["file"][0]["version"] = "7.2.4.0"
+        self.assertTrue(self.stage())
+        record = yaml.safe_load(next(self.info.rglob("*.yaml")).read_bytes())
+        self.assertEqual(record["check"]["file"][0]["version"], "7.2.4.0")
+
+        # Older overrides with a registry check still use MSI ProductVersion.
+        info["check"] = {"registry": {"name": "Zoom Workplace (64-bit)"}}
+        self.env["GORILLA_CATALOGS"] = ["beta"]
+        self.assertTrue(self.stage())
+        record = yaml.safe_load(next((self.info / "beta").rglob("*.yaml")).read_bytes())
+        self.assertEqual(record["check"]["registry"]["version"], "7.2.51704")
+
     def test_node_checksum_filename(self):
         steps = yaml.safe_load(
             (ROOT / "NodeJS/NodeJS-Win64.gorilla.recipe.yaml").read_bytes()
@@ -761,6 +804,10 @@ function Start-Sleep { $script:waited++ }
                 self.load_fixture(data, installer["type"])
                 if info["item_name"] == "Microsoft365AppsWin64":
                     self.prepare_office()
+                if info["item_name"] == "ZoomWin64":
+                    self.env.update(
+                        gorilla_version="7.2.51704", gorilla_file_version="7.2.5.51704"
+                    )
                 if installer["type"] == "msi":
                     msi_arguments[info["item_name"]] = list(
                         installer.get("arguments", [])
@@ -827,9 +874,15 @@ function Start-Sleep { $script:waited++ }
         self.assertIn(
             "/NOCLOSEAPPLICATIONS", catalog["VSCodeWin64"]["installer"]["arguments"]
         )
-        self.assertEqual(
-            catalog["GoogleChromeWin64"]["check"]["file"][0]["version"], "1.10"
-        )
+        for name, path in FILE_CHECKS.items():
+            with self.subTest(item=name):
+                check = catalog[name]["check"]
+                self.assertFalse(check.get("registry", {}).get("name"))
+                self.assertEqual(len(check["file"]), 1)
+                self.assertEqual(check["file"][0]["path"], path)
+                version = "7.2.5.51704" if name == "ZoomWin64" else "1.10"
+                self.assertEqual(check["file"][0]["version"], version)
+        self.assertEqual(catalog["ZoomWin64"]["version"], "7.2.51704")
         # A registry substring check would also match 1Password CLI.
         desktop = catalog["1PasswordWin64"]["check"]
         self.assertFalse(desktop.get("registry", {}).get("name"))
@@ -951,53 +1004,3 @@ function Start-Sleep { $script:waited++ }
 
 if __name__ == "__main__":
     unittest.main()
-
-# One-time Windows metadata check for the file detection migration.
-@unittest.skipUnless(os.name == "nt" and os.getenv("GITHUB_ACTIONS"), "Windows CI only")
-class InspectFileVersions(unittest.TestCase):
-    def test_file_metadata(self):
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", r"""
-$ErrorActionPreference = 'Stop'
-$chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
-if (Test-Path $chrome) {
-    $v = (Get-Item $chrome).VersionInfo
-    Write-Host "METADATA chrome.exe $($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart) product $($v.ProductVersion)"
-}
-$installer = New-Object -ComObject WindowsInstaller.Installer
-function Read-MsiFiles($label, $url, $sha) {
-    $dest = Join-Path $env:RUNNER_TEMP "$label.msi"
-    curl.exe -fsSL --retry 1 --max-time 120 -o $dest $url
-    $digest = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.IO.File]::ReadAllBytes($dest))
-    if ($LASTEXITCODE -ne 0 -or [BitConverter]::ToString($digest).Replace('-','') -ne $sha) {
-        throw "Cannot verify $label"
-    }
-    $db = $installer.OpenDatabase($dest, 0)
-    $view = $db.OpenView('SELECT `File`.`FileName`, `File`.`Version`, `Component`.`Directory_` FROM `File`, `Component` WHERE `File`.`Component_` = `Component`.`Component`')
-    $view.Execute()
-    while ($row = $view.Fetch()) {
-        if ($row.StringData(1) -match '(?i)(\.exe$|System.Management.Automation.dll$)') {
-            Write-Host "METADATA $label $($row.StringData(1)) $($row.StringData(2)) $($row.StringData(3))"
-        }
-    }
-    $view.Close()
-    $dirs = $db.OpenView('SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`')
-    $dirs.Execute()
-    while ($row = $dirs.Fetch()) {
-        if (($row.StringData(1) + $row.StringData(3)) -match '^(INSTALL|TARGETDIR)|tailscale|zoom|powershell|ProgramFiles|^bin|^7$') {
-            Write-Host "METADATA $label DIR $($row.StringData(1)) $($row.StringData(2)) $($row.StringData(3))"
-        }
-    }
-    $dirs.Close()
-}
-$pkgs = @(
-    @('Tailscale','https://pkgs.tailscale.com/stable/tailscale-setup-1.106.6-amd64.msi','9B7BEF47BC3B6EB717118FC591413321EB0737C59B801C5347EC71DD25CAB38B'),
-    @('PowerShell','https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.msi','630c66f5d33cc658b30a3d1df597da9a02324a8704f4a912d20a99a09ab9db87'),
-    @('PowerShellPrevious','https://github.com/PowerShell/PowerShell/releases/download/v7.6.10/PowerShell-7.6.10-win-x64.msi','7d8daea48b450d4d62fcd1ac4d6faa7ac2db5e11aba5061ee81b7496adca8c07'),
-    @('Zoom','https://cdn.zoom.us/prod/7.2.5.51704/x64/ZoomInstallerFull.msi','8E81E0D7DC401880C4CDFD14DB8BED51308608B7AA67FA1E2CA31CCAA71CAD93')
-)
-$failed = $false
-foreach ($pkg in $pkgs) {
-    try { Read-MsiFiles @pkg } catch { $failed = $true; Write-Warning "METADATA $($pkg[0]) $_" }
-}
-if ($failed) { exit 1 }
-"""], check=True)
