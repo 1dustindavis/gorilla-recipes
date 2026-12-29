@@ -12,8 +12,8 @@ Input:
     display_name: Google Chrome Enterprise
     description: Machine-wide Chrome for Windows
     check:
-      registry:
-        name: Google Chrome
+      file:
+        - path: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
     installer:
       type: msi
     uninstaller:

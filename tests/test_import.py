@@ -828,7 +828,7 @@ function Start-Sleep { $script:waited++ }
             "/NOCLOSEAPPLICATIONS", catalog["VSCodeWin64"]["installer"]["arguments"]
         )
         self.assertEqual(
-            catalog["GoogleChromeWin64"]["check"]["registry"]["version"], "1.10"
+            catalog["GoogleChromeWin64"]["check"]["file"][0]["version"], "1.10"
         )
         # A registry substring check would also match 1Password CLI.
         desktop = catalog["1PasswordWin64"]["check"]
@@ -951,3 +951,50 @@ function Start-Sleep { $script:waited++ }
 
 if __name__ == "__main__":
     unittest.main()
+
+# One-time Windows metadata check for the file detection migration.
+@unittest.skipUnless(os.name == "nt" and os.getenv("GITHUB_ACTIONS"), "Windows CI only")
+class InspectFileVersions(unittest.TestCase):
+    def test_file_metadata(self):
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", r"""
+$ErrorActionPreference = 'Stop'
+$chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+if (Test-Path $chrome) {
+    $v = (Get-Item $chrome).VersionInfo
+    Write-Host "METADATA chrome.exe $($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart) product $($v.ProductVersion)"
+}
+$installer = New-Object -ComObject WindowsInstaller.Installer
+function Read-MsiFiles($label, $url, $sha) {
+    $dest = Join-Path $env:RUNNER_TEMP "$label.msi"
+    curl.exe -fsSL --retry 1 --max-time 120 -o $dest $url
+    if ($LASTEXITCODE -ne 0 -or (Get-FileHash $dest).Hash -ne $sha) {
+        throw "Cannot verify $label"
+    }
+    $db = $installer.OpenDatabase($dest, 0)
+    $view = $db.OpenView('SELECT `File`.`FileName`, `File`.`Version`, `Component`.`Directory_` FROM `File`, `Component` WHERE `File`.`Component_` = `Component`.`Component`')
+    $view.Execute()
+    while ($row = $view.Fetch()) {
+        if ($row.StringData(1) -match '(?i)(\.exe$|System.Management.Automation.dll$)') {
+            Write-Host "METADATA $label $($row.StringData(1)) $($row.StringData(2)) $($row.StringData(3))"
+        }
+    }
+    $view.Close()
+    $dirs = $db.OpenView('SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`')
+    $dirs.Execute()
+    while ($row = $dirs.Fetch()) {
+        if (($row.StringData(1) + $row.StringData(3)) -match '^(INSTALL|TARGETDIR)|tailscale|zoom|powershell|ProgramFiles|^bin|^7$') {
+            Write-Host "METADATA $label DIR $($row.StringData(1)) $($row.StringData(2)) $($row.StringData(3))"
+        }
+    }
+    $dirs.Close()
+}
+$pkgs = @(
+    @('Tailscale','https://pkgs.tailscale.com/stable/tailscale-setup-1.106.6-amd64.msi','9B7BEF47BC3B6EB717118FC591413321EB0737C59B801C5347EC71DD25CAB38B'),
+    @('PowerShell','https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.msi','630c66f5d33cc658b30a3d1df597da9a02324a8704f4a912d20a99a09ab9db87'),
+    @('PowerShellPrevious','https://github.com/PowerShell/PowerShell/releases/download/v7.6.10/PowerShell-7.6.10-win-x64.msi','7d8daea48b450d4d62fcd1ac4d6faa7ac2db5e11aba5061ee81b7496adca8c07'),
+    @('Zoom','https://cdn.zoom.us/prod/7.2.5.51704/x64/ZoomInstallerFull.msi','8E81E0D7DC401880C4CDFD14DB8BED51308608B7AA67FA1E2CA31CCAA71CAD93')
+)
+foreach ($pkg in $pkgs) {
+    try { Read-MsiFiles @pkg } catch { Write-Warning "METADATA $($pkg[0]) $_" }
+}
+"""], check=True)
