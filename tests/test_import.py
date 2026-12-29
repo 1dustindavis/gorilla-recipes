@@ -471,14 +471,23 @@ function Start-Sleep { $script:waited++ }
             names.add(download["filename"].replace("%version%", fields["version"]))
         self.assertEqual(len(names), 2)
 
-    def test_zoom_file_and_package_versions(self):
-        self.load_recipe("Zoom", "msi")
+    def resolve_zoom_release(self):
+        download = yaml.safe_load(
+            (ROOT / "Zoom/Zoom-Win64.download.recipe.yaml").read_bytes()
+        )
+        search = URLTextSearcher(download["Process"][0]["Arguments"])
+        _, fields = search.re_search(
+            "Location: https://cdn.zoom.us/prod/7.2.5.51704/x64/ZoomInstallerFull.msi\r\n"
+        )
+        self.env.update(fields, verified_sha256=self.env["GORILLA_APPROVED_SHA256"])
         args = yaml.safe_load(
             (ROOT / "Zoom/Zoom-Win64.gorilla.recipe.yaml").read_bytes()
         )["Process"][-1]["Arguments"]
-        self.assertEqual(args["gorilla_version"], "%zoom_series%.%zoom_build%")
-        self.assertEqual(args["gorilla_file_version"], "%version%")
-        self.env.update(gorilla_version="7.2.51704", gorilla_file_version="7.2.5.51704")
+        GorillaImport(self.env).inject(args)
+
+    def test_zoom_file_and_package_versions(self):
+        self.load_recipe("Zoom", "msi")
+        self.resolve_zoom_release()
         self.assertTrue(self.stage())
         self.assertFalse(self.stage())
         record = yaml.safe_load(next(self.info.rglob("*.yaml")).read_bytes())
@@ -805,9 +814,7 @@ function Start-Sleep { $script:waited++ }
                 if info["item_name"] == "Microsoft365AppsWin64":
                     self.prepare_office()
                 if info["item_name"] == "ZoomWin64":
-                    self.env.update(
-                        gorilla_version="7.2.51704", gorilla_file_version="7.2.5.51704"
-                    )
+                    self.resolve_zoom_release()
                 if installer["type"] == "msi":
                     msi_arguments[info["item_name"]] = list(
                         installer.get("arguments", [])
