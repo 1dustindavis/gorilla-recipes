@@ -967,7 +967,8 @@ $installer = New-Object -ComObject WindowsInstaller.Installer
 function Read-MsiFiles($label, $url, $sha) {
     $dest = Join-Path $env:RUNNER_TEMP "$label.msi"
     curl.exe -fsSL --retry 1 --max-time 120 -o $dest $url
-    if ($LASTEXITCODE -ne 0 -or (Get-FileHash $dest).Hash -ne $sha) {
+    $digest = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.IO.File]::ReadAllBytes($dest))
+    if ($LASTEXITCODE -ne 0 -or [BitConverter]::ToString($digest).Replace('-','') -ne $sha) {
         throw "Cannot verify $label"
     }
     $db = $installer.OpenDatabase($dest, 0)
@@ -994,7 +995,9 @@ $pkgs = @(
     @('PowerShellPrevious','https://github.com/PowerShell/PowerShell/releases/download/v7.6.10/PowerShell-7.6.10-win-x64.msi','7d8daea48b450d4d62fcd1ac4d6faa7ac2db5e11aba5061ee81b7496adca8c07'),
     @('Zoom','https://cdn.zoom.us/prod/7.2.5.51704/x64/ZoomInstallerFull.msi','8E81E0D7DC401880C4CDFD14DB8BED51308608B7AA67FA1E2CA31CCAA71CAD93')
 )
+$failed = $false
 foreach ($pkg in $pkgs) {
-    try { Read-MsiFiles @pkg } catch { Write-Warning "METADATA $($pkg[0]) $_" }
+    try { Read-MsiFiles @pkg } catch { $failed = $true; Write-Warning "METADATA $($pkg[0]) $_" }
 }
+if ($failed) { exit 1 }
 """], check=True)
