@@ -25,6 +25,13 @@ from SharedProcessors.PrepareOffice import PrepareOffice
 
 ROOT = Path(__file__).resolve().parents[1]
 
+FILE_CHECKS = {
+    "GoogleChromeWin64": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    "PowerShellWin64": r"C:\Program Files\PowerShell\7\pwsh.exe",
+    "TailscaleWin64": r"C:\Program Files\Tailscale\tailscaled.exe",
+    "ZoomWin64": r"C:\Program Files\Zoom\bin\Zoom.exe",
+}
+
 
 class ImportTests(unittest.TestCase):
     def setUp(self):
@@ -464,6 +471,51 @@ function Start-Sleep { $script:waited++ }
             names.add(download["filename"].replace("%version%", fields["version"]))
         self.assertEqual(len(names), 2)
 
+    def resolve_zoom_release(self):
+        download = yaml.safe_load(
+            (ROOT / "Zoom/Zoom-Win64.download.recipe.yaml").read_bytes()
+        )
+        search = URLTextSearcher(download["Process"][0]["Arguments"])
+        _, fields = search.re_search(
+            "Location: https://cdn.zoom.us/prod/7.2.5.51704/x64/ZoomInstallerFull.msi\r\n"
+        )
+        self.env.update(fields, verified_sha256=self.env["GORILLA_APPROVED_SHA256"])
+        args = yaml.safe_load(
+            (ROOT / "Zoom/Zoom-Win64.gorilla.recipe.yaml").read_bytes()
+        )["Process"][-1]["Arguments"]
+        GorillaImport(self.env).inject(args)
+
+    def test_zoom_file_and_package_versions(self):
+        self.load_recipe("Zoom", "msi")
+        self.resolve_zoom_release()
+        self.assertTrue(self.stage())
+        self.assertFalse(self.stage())
+        record = yaml.safe_load(next(self.info.rglob("*.yaml")).read_bytes())
+        self.assertEqual(record["version"], "7.2.51704")
+        self.assertEqual(
+            record["check"],
+            {"file": [{"path": FILE_CHECKS["ZoomWin64"], "version": "7.2.5.51704"}]},
+        )
+
+    def test_file_version_overrides(self):
+        self.load_recipe("Zoom", "msi")
+        info = self.env["GORILLA_PKGINFO"]
+        self.env.update(gorilla_version="7.2.51704", gorilla_file_version="invalid")
+        with self.assertRaisesRegex(ProcessorError, "dotted numeric"):
+            self.stage()
+        self.env["gorilla_file_version"] = "7.2.5.51704"
+        info["check"]["file"][0]["version"] = "7.2.4.0"
+        self.assertTrue(self.stage())
+        record = yaml.safe_load(next(self.info.rglob("*.yaml")).read_bytes())
+        self.assertEqual(record["check"]["file"][0]["version"], "7.2.4.0")
+
+        # Older overrides with a registry check still use MSI ProductVersion.
+        info["check"] = {"registry": {"name": "Zoom Workplace (64-bit)"}}
+        self.env["GORILLA_CATALOGS"] = ["beta"]
+        self.assertTrue(self.stage())
+        record = yaml.safe_load(next((self.info / "beta").rglob("*.yaml")).read_bytes())
+        self.assertEqual(record["check"]["registry"]["version"], "7.2.51704")
+
     def test_node_checksum_filename(self):
         steps = yaml.safe_load(
             (ROOT / "NodeJS/NodeJS-Win64.gorilla.recipe.yaml").read_bytes()
@@ -761,6 +813,8 @@ function Start-Sleep { $script:waited++ }
                 self.load_fixture(data, installer["type"])
                 if info["item_name"] == "Microsoft365AppsWin64":
                     self.prepare_office()
+                if info["item_name"] == "ZoomWin64":
+                    self.resolve_zoom_release()
                 if installer["type"] == "msi":
                     msi_arguments[info["item_name"]] = list(
                         installer.get("arguments", [])
@@ -827,9 +881,15 @@ function Start-Sleep { $script:waited++ }
         self.assertIn(
             "/NOCLOSEAPPLICATIONS", catalog["VSCodeWin64"]["installer"]["arguments"]
         )
-        self.assertEqual(
-            catalog["GoogleChromeWin64"]["check"]["registry"]["version"], "1.10"
-        )
+        for name, path in FILE_CHECKS.items():
+            with self.subTest(item=name):
+                check = catalog[name]["check"]
+                self.assertFalse(check.get("registry", {}).get("name"))
+                self.assertEqual(len(check["file"]), 1)
+                self.assertEqual(check["file"][0]["path"], path)
+                version = "7.2.5.51704" if name == "ZoomWin64" else "1.10"
+                self.assertEqual(check["file"][0]["version"], version)
+        self.assertEqual(catalog["ZoomWin64"]["version"], "7.2.51704")
         # A registry substring check would also match 1Password CLI.
         desktop = catalog["1PasswordWin64"]["check"]
         self.assertFalse(desktop.get("registry", {}).get("name"))

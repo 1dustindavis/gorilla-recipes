@@ -160,7 +160,7 @@ def build_tag(info):
     return "-".join([info["version"], *sorted(info.get("supported_architectures", []))])
 
 
-def package_info(info, version, sha256):
+def package_info(info, version, sha256, file_version=None):
     info = deepcopy(info)
     name = info["item_name"]
     installer = info["installer"]
@@ -201,6 +201,7 @@ def package_info(info, version, sha256):
         if "package_id" in remover and not isinstance(remover["package_id"], str):
             raise ProcessorError("uninstaller.package_id must be a string")
     check = info["check"]
+    check_version = version
     if kind == "msix":
         if set(check) != {"appx"} or not re.fullmatch(
             r"[A-Za-z0-9.-]{3,50}", check["appx"]["name"]
@@ -211,6 +212,8 @@ def package_info(info, version, sha256):
         entries, required = [check["registry"]], "name"
     elif set(check) == {"file"} and isinstance(check["file"], list) and check["file"]:
         entries, required = check["file"], "path"
+        if file_version is not None:
+            check_version = file_version
     else:
         raise ProcessorError("Provide one registry or file check")
     for entry in entries:
@@ -222,7 +225,7 @@ def package_info(info, version, sha256):
             raise ProcessorError(
                 f"Expected a nonempty {required} and string check fields"
             )
-        version_key(entry.setdefault("version", version))
+        version_key(entry.setdefault("version", check_version))
     info["version"] = version
     location = f"packages/{name}/{name}-{build_tag(info)}.{kind}"
     installer.update(location=location, hash=sha256)
@@ -361,6 +364,10 @@ class GorillaImport(Processor):
             "required": False,
             "description": "Expected ProcessorArchitecture for an MSIX installer.",
         },
+        "gorilla_file_version": {
+            "required": False,
+            "description": "Default numeric file check version when it differs from the package version.",
+        },
         "gorilla_version": {
             "required": True,
             "description": "Dotted numeric application version.",
@@ -433,7 +440,12 @@ class GorillaImport(Processor):
             raise ProcessorError(
                 "Set GORILLA_APPROVED_SHA256 to an independently verified digest"
             )
-        info = package_info(self.env["GORILLA_PKGINFO"], version, approved)
+        info = package_info(
+            self.env["GORILLA_PKGINFO"],
+            version,
+            approved,
+            file_version=self.env.get("gorilla_file_version"),
+        )
         name = info["item_name"]
         installer = info["installer"]
         if (

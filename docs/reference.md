@@ -44,6 +44,41 @@ stops for review if different lists overlap or one is unrestricted.
 The importer never rewrites your records. If you tested the earlier Office
 bundle layout, stage it in a fresh directory or wait for the next build.
 
+## File detection
+
+These recipes check the numeric file version at the default machine-wide x64
+location. This avoids substring matches on other editions or channels.
+
+| Recipe | Default file |
+| --- | --- |
+| Chrome Enterprise | `C:\Program Files\Google\Chrome\Application\chrome.exe` |
+| PowerShell 7 | `C:\Program Files\PowerShell\7\pwsh.exe` |
+| Tailscale | `C:\Program Files\Tailscale\tailscaled.exe` |
+| Zoom Workplace | `C:\Program Files\Zoom\bin\Zoom.exe` |
+
+Verify the path on existing machines first. Some upgraded Chrome installations
+still use `Program Files (x86)`. If the file is absent, a managed install can
+repeat and a managed update or removal can skip the app. Adjust the path in
+your override or retain a registry check when locations vary. MSI removal
+still uses the configured upgrade code.
+
+For future imports, replace the old `check` block in any custom
+`GORILLA_PKGINFO` with the one from the recipe. Review the recipe and shared
+processor changes before refreshing AutoPkg trust. For existing packages, edit
+the selected `packages-info/` records in each catalog, keeping a numeric
+`version` on the file check. Reimporting the same version preserves the old
+check. Rebuild with `MakeCatalogs.gorilla` and preview the staged catalog
+with `gorilla -C` on a pilot device.
+
+**Zoom** keeps its three-part MSI package version for catalog ordering and
+uses the four-part release version for `Zoom.exe`. For example, package
+`7.2.51704` checks file version `7.2.5.51704`. When editing existing records,
+look up the full release version or wait for the next import. The MSI
+version omits the patch number.
+
+**Microsoft 365 Apps** keeps its product and language registry check. Individual
+Office apps can be excluded and several products share the same binaries.
+
 ## Microsoft 365 Apps
 
 `Microsoft365Apps-Win64.gorilla` installs Microsoft 365 Apps for enterprise
@@ -164,7 +199,9 @@ a new fingerprint from a failed check.
   `check.appx.name` with the manifest identity and `uninstaller: {type: msix}`.
   Set `msix_architecture` in the import step. The manifest name, architecture
   and version must match before import.
-  Check versions default to the application version. Use dotted numeric versions if installed versions differ.
+  Check versions default to the package version. Set `gorilla_file_version`
+  in the import step to supply a different default for file checks, as in Zoom.
+  An explicit numeric `version` on a check takes precedence.
   Use a list of strings for `dependencies` and a string for `description`.
   An optional `icon` must reference
   an existing PNG such as `icons/firefox.png`.

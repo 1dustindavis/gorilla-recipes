@@ -11,8 +11,8 @@ Input:
     display_name: PowerShell 7 LTS
     description: PowerShell 7.6 command shell and scripting language
     check:
-      registry:
-        name: PowerShell 7-x64
+      file:
+        - path: 'C:\Program Files\PowerShell\7\pwsh.exe'
     installer:
       type: msi
     uninstaller:

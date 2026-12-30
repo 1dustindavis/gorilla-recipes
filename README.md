@@ -11,6 +11,8 @@ The Win64 recipes target amd64 Windows devices. Architecture filtering requires
 [Gorilla 2.31.12](https://github.com/1dustindavis/gorilla/releases/tag/v2.31.12)
 or newer on the builder, cleanup tool and Windows clients.
 See [upgrading existing packages](docs/reference.md#device-architecture).
+If you manage Chrome, PowerShell, Tailscale or Zoom, check the
+[default executable paths](docs/reference.md#file-detection) before upgrading.
 
 ## Quick start
 
